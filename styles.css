@@ -698,3 +698,11 @@ p { margin: 0; line-height: 1.45; }
 .install-card .icon-tile { background: none; }
 .x-btn { width: 36px; height: 36px; border: none; background: none; font-size: 22px; color: var(--muted); flex: none; }
 .steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 15px; }
+
+/* Laden */
+body.busy::before { content: ''; position: fixed; top: 0; left: 0; height: 3px; width: 40%; background: var(--accent); z-index: 50; border-radius: 0 3px 3px 0; animation: busy 1s ease-in-out infinite; }
+@keyframes busy { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
+.skeleton { gap: 14px; }
+.sk { display: block; width: 100%; border-radius: 18px; background: linear-gradient(90deg, var(--surface-2) 0%, #EFE5DA 50%, var(--surface-2) 100%); background-size: 200% 100%; animation: sk 1.2s ease-in-out infinite; }
+@keyframes sk { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { body.busy::before, .sk { animation: none; } }

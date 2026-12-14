@@ -92,7 +92,18 @@ function tabbar(active) {
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg}</svg>${label}</a>`).join('')}</nav>`;
 }
 
+let loadTimer = null;
+function showLoading(tab = null) {
+  clearTimeout(loadTimer);
+  document.body.classList.add('busy');
+  loadTimer = setTimeout(() => {
+    app.innerHTML = `<div class="screen ${tab ? 'has-tabbar' : ''}"><div class="content skeleton" aria-busy="true" aria-label="Lädt">
+      <span class="sk" style="width:45%;height:30px"></span><span class="sk" style="height:84px"></span><span class="sk" style="height:84px"></span><span class="sk" style="width:70%;height:20px"></span></div></div>${tab ? tabbar(tab) : ''}`;
+  }, 280);
+}
 function render(html, { tab = null, keepScroll = false } = {}) {
+  clearTimeout(loadTimer);
+  document.body.classList.remove('busy');
   app.innerHTML = `<div class="screen ${tab ? 'has-tabbar' : ''}">${html}</div>${tab ? tabbar(tab) : ''}`;
   if (!keepScroll) window.scrollTo(0, 0);
 }
@@ -151,36 +162,19 @@ function monthSheet({ title, value, min, onPick }) {
 async function loadProfile() {
   const { data } = await sb.from('profiles').select('id, display_name, bundesland, avatar_url, news_seen_at').eq('id', state.user.id).maybeSingle();
   state.profile = data || { id: state.user.id, display_name: '', bundesland: 'HE' };
+  if (data) store('profile:' + state.user.id, JSON.stringify(data));
 }
 
 async function myTrips() {
-  const { data: trips, error } = await sb.from('trips')
-    .select('id, name, days, code, owner_id, color, cover_url, deadline_ziele, deadline_kalender, deadline_abstimmung, fixed_destination_id, fixed_start, created_at')
-    .order('created_at', { ascending: false });
+  const { data, error } = await sb.rpc('my_trips');
   if (error) throw error;
-  if (!trips.length) return [];
-  const fixedIds = trips.map((t) => t.fixed_destination_id).filter(Boolean);
-  const [{ data: members }, { data: fx }] = await Promise.all([
-    sb.from('trip_members').select('trip_id').in('trip_id', trips.map((t) => t.id)),
-    fixedIds.length ? sb.from('destinations').select('id, name').in('id', fixedIds) : Promise.resolve({ data: [] })
-  ]);
-  const count = {};
-  (members || []).forEach((m) => { count[m.trip_id] = (count[m.trip_id] || 0) + 1; });
-  const fixedName = Object.fromEntries((fx || []).map((d) => [d.id, d.name]));
-  return trips.map((t) => ({ ...t, members: count[t.id] || 1, fixedName: fixedName[t.fixed_destination_id] || '' }));
+  return (data || []).map((t) => ({ ...t, fixedName: t.fixed_name || '' }));
 }
 
 async function tripWithMembers(id) {
-  const { data: trip, error } = await sb.from('trips')
-    .select('id, name, days, code, owner_id, color, cover_url, earliest_month, latest_month, deadline_ziele, deadline_kalender, deadline_abstimmung, fixed_destination_id, fixed_start')
-    .eq('id', id).maybeSingle();
+  const { data, error } = await sb.rpc('trip_bundle', { p_trip: id });
   if (error) throw error;
-  if (!trip) return null;
-  const { data: members } = await sb.from('trip_members').select('user_id, joined_at').eq('trip_id', id).order('joined_at');
-  const ids = (members || []).map((m) => m.user_id);
-  const { data: profiles } = ids.length ? await sb.from('profiles').select('id, display_name, avatar_url').in('id', ids) : { data: [] };
-  const prof = Object.fromEntries((profiles || []).map((p) => [p.id, p]));
-  return { ...trip, members: (members || []).map((m) => ({ ...m, name: (prof[m.user_id] || {}).display_name || 'Ohne Namen', avatar_url: (prof[m.user_id] || {}).avatar_url || '' })) };
+  return data || null;
 }
 
 const inviteLink = (code) => `${location.origin}${location.pathname}#/j/${code}`;
@@ -376,9 +370,9 @@ function renderAuth(mode = 'login') {
 async function renderHome() {
   const cached = state.cache.home;
   if (cached) drawHome(cached.trips, cached.feed);
-  else render(`<div class="content"><span class="wordmark">pinkytrip</span><p class="muted">Lädt …</p></div>`, { tab: 'home' });
+  else showLoading('home');
   let trips = [], feed = { todos: [], news: [] };
-  try { trips = await myTrips(); feed = await loadFeed(trips); } catch (err) { if (!cached) toast(errorText(err)); else return; }
+  try { ({ trips, feed } = await loadHomeData()); } catch (err) { if (!cached) toast(errorText(err)); else return; }
   if (!/^#?\/?(\?.*)?$/.test(location.hash)) return;
   const key = JSON.stringify([trips, feed.todos.map((x) => [x.t.id, x.title, x.due]), feed.news.map((x) => [x.title, x.at, x.unread])]);
   if (cached && cached.key === key) return;
@@ -434,9 +428,18 @@ function drawHome(trips, feed, keepScroll = false) {
 }
 
 async function renderTrips() {
-  render(`<div class="content"><h1>Reisen</h1><p class="muted">Lädt …</p></div>`, { tab: 'reisen' });
+  const cached = state.cache.trips;
+  if (cached) drawTrips(cached);
+  else showLoading('reisen');
   let trips = [];
-  try { trips = await myTrips(); } catch (err) { toast(errorText(err)); }
+  try { trips = await myTrips(); } catch (err) { if (!cached) toast(errorText(err)); return; }
+  if (location.hash !== '#/reisen') return;
+  const same = cached && JSON.stringify(cached) === JSON.stringify(trips);
+  state.cache.trips = trips;
+  if (!same) drawTrips(trips, !!cached);
+}
+
+function drawTrips(trips, keepScroll = false) {
   render(`
     <div class="content">
       <div class="between"><h1>Reisen</h1><a class="icon-btn" href="#/neu" aria-label="Neue Reise">${icon.plus}</a></div>
@@ -455,7 +458,7 @@ async function renderTrips() {
           <button class="text-link join-code">Code eingeben</button>
         </div>
       </div>
-    </div>`, { tab: 'reisen' });
+    </div>`, { tab: 'reisen', keepScroll });
   $('.join-code').onclick = openCodeSheet;
 }
 
@@ -572,7 +575,7 @@ function memberRow(m, trip) {
 async function renderJoin(code) {
   code = code.toUpperCase();
   if (!state.user) { store('pendingJoin', code); return renderAuth('register'); }
-  render(`<div class="content"><p class="muted">Lädt …</p></div>`);
+  showLoading();
   const { data, error } = await sb.rpc('trip_preview', { p_code: code });
   const t = data && data[0];
   if (error || !t) {
@@ -850,14 +853,14 @@ function destinationSheet({ title, initial = {}, onSave, onDelete }) {
 }
 
 async function loadZieleData(id) {
-  const trip = await tripWithMembers(id);
-  if (!trip) return null;
-  const [d, s, m, p] = await Promise.all([
+  const [trip, d, s, m, p] = await Promise.all([
+    tripWithMembers(id),
     sb.from('destinations').select(DEST_COLS).eq('trip_id', id).order('created_at'),
     sb.from('swipes').select('destination_id').eq('trip_id', id).eq('user_id', state.user.id),
     sb.from('my_destination_ids').select('id').eq('trip_id', id),
     sb.rpc('trip_progress', { p_trip: id })
   ]);
+  if (!trip) return null;
   for (const r of [d, s, m, p]) if (r.error) throw r.error;
   return {
     trip,
@@ -899,7 +902,7 @@ function statusSheet(trip, doneMap, stepName) {
 }
 
 async function renderZiele(id) {
-  render(`<div class="content"><p class="muted">Lädt …</p></div>`, { tab: 'reisen' });
+  showLoading('reisen');
   let data;
   try { data = await loadZieleData(id); } catch (err) { toast(errorText(err)); return renderNotFound(); }
   if (!data) return renderNotFound();
@@ -1028,7 +1031,7 @@ async function renderZiele(id) {
 }
 
 async function renderZieleListe(id) {
-  render(`<div class="content"><p class="muted">Lädt …</p></div>`, { tab: 'reisen' });
+  showLoading('reisen');
   let data;
   try { data = await loadZieleData(id); } catch (err) { toast(errorText(err)); return renderNotFound(); }
   if (!data) return renderNotFound();
@@ -1168,22 +1171,24 @@ const markSeen = (tripId) => store('seen:' + tripId, String(Date.now()));
 // ---------------------------------------------------------------------
 
 async function renderKalender(id) {
-  render(`<div class="content"><p class="muted">Lädt …</p></div>`, { tab: 'reisen' });
+  showLoading('reisen');
   let trip, blocked, members;
   try {
-    trip = await tripWithMembers(id);
-    if (!trip) return renderNotFound();
-    const [b, m] = await Promise.all([
+    let b, m;
+    [trip, b, m] = await Promise.all([
+      tripWithMembers(id),
       sb.from('blocked_days').select('user_id, day').eq('trip_id', id),
       sb.from('trip_members').select('user_id, cal_done').eq('trip_id', id)
     ]);
+    if (!trip) return renderNotFound();
     if (b.error) throw b.error;
     if (m.error) throw m.error;
     blocked = b.data || []; members = m.data || [];
   } catch (err) { toast(errorText(err)); return renderNotFound(); }
   markSeen(id);
   const lastDay = endOfMonth(trip.latest_month);
-  const holidays = await loadHolidays(trip.earliest_month, lastDay);
+  let holidays = {};
+  loadHolidays(trip.earliest_month, lastDay).then((h) => { holidays = h; if (Object.keys(h).length && $('.cal-body')) draw(); });
   const me = state.user.id;
   const st = {
     view: 'mine',
@@ -1324,22 +1329,23 @@ async function renderKalender(id) {
 // ---------------------------------------------------------------------
 
 async function renderErgebnis(id, tab = 'ziel') {
-  render(`<div class="content"><p class="muted">Lädt …</p></div>`, { tab: 'reisen' });
+  showLoading('reisen');
   let trip, dests, stats, ranking, periods, votes, progress, results, details;
   try {
-    [trip] = await Promise.all([tripWithMembers(id), sb.rpc('refresh_auto_periods', { p_trip: id })]);
-    if (!trip) return renderNotFound();
-    const [{ data: full }, d, s, r, p, v, pr, res, det] = await Promise.all([
-      sb.from('trips').select('fixed_destination_id, fixed_start').eq('id', id).maybeSingle(),
+    let full = null;
+    const [t0, d, s, r, p, v, pr, res, det] = await Promise.all([
+      tripWithMembers(id),
       sb.from('destinations').select(DEST_COLS).eq('trip_id', id),
       sb.rpc('destination_stats', { p_trip: id }),
       sb.from('rankings').select('destination_ids').eq('trip_id', id).eq('user_id', state.user.id).maybeSingle(),
-      sb.from('periods').select('id, start_date, is_auto').eq('trip_id', id).order('start_date'),
+      sb.rpc('refresh_auto_periods', { p_trip: id }).then(() => sb.from('periods').select('id, start_date, is_auto').eq('trip_id', id).order('start_date')),
       sb.from('period_votes').select('period_id, vote').eq('trip_id', id).eq('user_id', state.user.id),
       sb.rpc('trip_progress', { p_trip: id }),
       sb.rpc('trip_results', { p_trip: id }),
       sb.rpc('trip_result_details', { p_trip: id })
     ]);
+    trip = t0;
+    if (!trip) return renderNotFound();
     for (const x of [d, s, r, p, v, pr, res]) if (x.error) throw x.error;
     Object.assign(trip, full || {});
     dests = d.data || []; stats = s.data || []; ranking = r.data; periods = p.data || []; votes = v.data || []; progress = pr.data || []; results = res.data || []; details = (det && !det.error && det.data) || [];
@@ -1699,18 +1705,25 @@ function bindOwnerSection(trip) {
 // Home: Aufgaben & Neuigkeiten
 // ---------------------------------------------------------------------
 
-async function loadFeed(trips) {
+async function loadHomeData() {
+  const since = new Date(Date.now() - 30 * 86400000).toISOString();
+  const [trips, prog, ev] = await Promise.all([
+    myTrips(),
+    sb.rpc('my_progress'),
+    sb.from('trip_news').select('id, trip_id, kind, actor_id, actor_name, payload, created_at')
+      .gte('created_at', since).order('created_at', { ascending: false }).limit(80)
+  ]);
+  if (prog.error) throw prog.error;
+  if (ev.error) throw ev.error;
+  state.cache.trips = trips;
+  return { trips, feed: buildFeed(trips, prog.data || [], ev) };
+}
+
+function buildFeed(trips, progRows, ev) {
   const todos = [];
   const news = [];
   if (!trips.length) return { todos, news };
-  const ids = trips.map((t) => t.id);
-  const since = new Date(Date.now() - 30 * 86400000).toISOString();
-  const [prog, ev] = await Promise.all([
-    Promise.all(trips.map((t) => sb.rpc('trip_progress', { p_trip: t.id }))),
-    sb.from('trip_news').select('id, trip_id, kind, actor_id, actor_name, payload, created_at').in('trip_id', ids)
-      .gte('created_at', since).order('created_at', { ascending: false }).limit(80)
-  ]);
-  if (ev.error) throw ev.error;
+  const progBy = Object.fromEntries(progRows.map((r) => [r.trip_id, r]));
   const seen = state.profile.news_seen_at ? new Date(state.profile.news_seen_at).getTime() : 0;
   const tripById = Object.fromEntries(trips.map((t) => [t.id, t]));
   (ev.data || []).forEach((e) => {
@@ -1726,9 +1739,8 @@ async function loadFeed(trips) {
     }
   });
   news.forEach((n) => { n.unread = n.at > seen; });
-  trips.forEach((t, i) => {
-    const rows = (prog[i] && prog[i].data) || [];
-    const meRow = rows.find((r) => r.user_id === state.user.id) || {};
+  trips.forEach((t) => {
+    const meRow = progBy[t.id] || {};
     const open = (iso) => iso && daysUntil(iso) >= 0;
     if (!(t.fixed_destination_id && t.fixed_start)) {
       if (open(t.deadline_ziele) && !meRow.ziele_done) todos.push({ t, href: `#/reise/${t.id}`, title: 'Ziele swipen', due: t.deadline_ziele, kind: 'pin' });
@@ -1776,9 +1788,9 @@ const ago = (ts) => { const h = Math.round((Date.now() - ts) / 3600000); return 
 const newsRow = (n) => `<a class="list-row" href="${n.href}"><span class="icon-tile">${feedIcon(n.kind)}</span><span class="grow"><span class="title" style="font-size:15px">${esc(n.title)}</span><span class="sub">${esc(n.t.name)} · ${ago(n.at)}</span></span>${n.unread ? '<span class="unread" aria-label="neu"></span>' : ''}</a>`;
 
 async function renderNews() {
-  render(`<div class="content"><p class="muted">Lädt …</p></div>`, { tab: 'home' });
+  showLoading('home');
   let feed = { news: [] };
-  try { feed = await loadFeed(await myTrips()); } catch (err) { toast(errorText(err)); }
+  try { ({ feed } = await loadHomeData()); } catch (err) { toast(errorText(err)); }
   const neu = feed.news.filter((n) => n.unread), alt = feed.news.filter((n) => !n.unread);
   if (neu.length) {
     const now = new Date().toISOString();
@@ -1964,7 +1976,11 @@ window.addEventListener('hashchange', route);
   const { data } = await sb.auth.getSession();
   state.user = data.session ? data.session.user : null;
   if (/access_token=|error=/.test(h)) history.replaceState(null, '', location.pathname + '#/');
-  if (state.user) { await loadProfile(); syncPush(); }
+  if (state.user) {
+    let cached = null;
+    try { cached = JSON.parse(load('profile:' + state.user.id) || 'null'); } catch (e) { /* neu laden */ }
+    if (cached && !recovery) { state.profile = cached; loadProfile().then(syncPush); } else { await loadProfile(); syncPush(); }
+  }
   if (linkError) toast('Der Link ist abgelaufen oder ungültig. Fordere einfach einen neuen an.');
   if (recovery && state.user) return renderNewPassword();
   route();
