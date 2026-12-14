@@ -8,7 +8,7 @@ const SUPABASE_KEY = 'sb_publishable_oLUHJobQ4WY8tCAnRGrnHA_PzxmWc2-';
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const app = document.getElementById('app');
-const DEMO_EMAIL = 'pinkytrip.demo@gmail.com';
+const DEMO_EMAIL = 'pinkytripdemo@icloud.com';
 const state = { user: null, profile: null, cache: {} };
 
 // ---------------------------------------------------------------------
