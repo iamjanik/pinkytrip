@@ -59,6 +59,10 @@ function errorText(err) {
   if (/Code nicht gefunden/i.test(m)) return 'Diesen Code gibt es nicht.';
   if (/Reise ist voll/i.test(m)) return 'Die Reise ist schon voll.';
   if (/Failed to fetch|NetworkError/i.test(m)) return 'Keine Verbindung. Bitte später nochmal.';
+  if (/not authorized/i.test(m)) return 'An diese E-Mail kann gerade keine Mail verschickt werden.';
+  if (/rate limit/i.test(m)) return 'Zu viele Mails in kurzer Zeit. Bitte später nochmal.';
+  if (/should be different/i.test(m)) return 'Das neue Passwort muss anders sein als das alte.';
+  if (/gerade erst erinnert|Nur der Organisator/i.test(m)) return m;
   return 'Das hat nicht geklappt: ' + m;
 }
 
@@ -145,7 +149,7 @@ function monthSheet({ title, value, min, onPick }) {
 // ---------------------------------------------------------------------
 
 async function loadProfile() {
-  const { data } = await sb.from('profiles').select('id, display_name, bundesland, avatar_url').eq('id', state.user.id).maybeSingle();
+  const { data } = await sb.from('profiles').select('id, display_name, bundesland, avatar_url, news_seen_at').eq('id', state.user.id).maybeSingle();
   state.profile = data || { id: state.user.id, display_name: '', bundesland: 'HE' };
 }
 
@@ -168,7 +172,7 @@ async function myTrips() {
 
 async function tripWithMembers(id) {
   const { data: trip, error } = await sb.from('trips')
-    .select('id, name, days, code, owner_id, color, cover_url, earliest_month, latest_month, deadline_ziele, deadline_kalender, deadline_abstimmung')
+    .select('id, name, days, code, owner_id, color, cover_url, earliest_month, latest_month, deadline_ziele, deadline_kalender, deadline_abstimmung, fixed_destination_id, fixed_start')
     .eq('id', id).maybeSingle();
   if (error) throw error;
   if (!trip) return null;
@@ -194,6 +198,113 @@ function tripStatusChip(t) {
 // Screens
 // ---------------------------------------------------------------------
 
+// ---------------------------------------------------------------------
+// Homescreen & Mitteilungen
+// ---------------------------------------------------------------------
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const b64ToBytes = (b) => { const t = atob(b.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b.length + 3) % 4)); return Uint8Array.from(t, (c) => c.charCodeAt(0)); };
+const swReady = () => Promise.race([navigator.serviceWorker.ready, new Promise((_, rej) => setTimeout(() => rej(new Error('Service Worker fehlt')), 4000))]);
+
+async function pushState() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return isIOS() && !isStandalone() ? 'install' : 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  try { const reg = await swReady(); return (await reg.pushManager.getSubscription()) ? 'on' : 'off'; } catch (e) { return 'unsupported'; }
+}
+async function enablePush() {
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('Mitteilungen wurden nicht erlaubt.');
+  const { data } = await sb.from('app_config').select('value').eq('key', 'vapid_public_key').maybeSingle();
+  if (!data) throw new Error('Mitteilungen sind in Supabase noch nicht eingerichtet.');
+  const reg = await swReady();
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(data.value) });
+  await savePush(sub);
+}
+async function savePush(sub) {
+  const j = sub.toJSON();
+  const { error } = await sb.rpc('save_push_subscription', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+  if (error) throw error;
+}
+async function disablePush() {
+  const reg = await swReady();
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) return;
+  await sb.rpc('remove_push_subscription', { p_endpoint: sub.endpoint });
+  await sub.unsubscribe();
+}
+// Nach dem Anmelden: vorhandenes Abo diesem Konto zuordnen
+async function syncPush() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || Notification.permission !== 'granted') return;
+    const sub = await (await swReady()).pushManager.getSubscription();
+    if (sub) await savePush(sub);
+  } catch (e) { /* egal */ }
+}
+// Beim Abmelden: Gerät von diesem Konto lösen
+async function unlinkPush() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    const sub = await (await swReady()).pushManager.getSubscription();
+    if (sub) await sb.rpc('remove_push_subscription', { p_endpoint: sub.endpoint });
+  } catch (e) { /* egal */ }
+}
+function installSheet() {
+  openSheet(`
+    <h2>Pinkytrip als App</h2>
+    <ol class="steps">
+      <li>Öffne Pinkytrip in <strong>Safari</strong>.</li>
+      <li>Tippe unten auf <strong>Teilen</strong> (Quadrat mit Pfeil).</li>
+      <li>Wähle <strong>„Zum Home-Bildschirm“</strong> und tippe auf Hinzufügen.</li>
+      <li>Öffne Pinkytrip ab jetzt über das neue Symbol und melde dich einmal an.</li>
+    </ol>
+    <button class="btn primary block ok">Verstanden</button>`, (wrap) => { $('.ok', wrap).onclick = closeSheet; });
+}
+async function pushSheet(onChange) {
+  const st = await pushState();
+  const body = {
+    install: `<p class="muted">Auf dem iPhone gibt es Mitteilungen nur, wenn Pinkytrip auf dem Home-Bildschirm liegt.</p><button class="btn primary block inst">So geht's</button>`,
+    unsupported: `<p class="muted">Dieser Browser kann leider keine Mitteilungen anzeigen.</p>`,
+    denied: `<p class="muted">Mitteilungen sind blockiert. Erlaube sie in den Einstellungen deines Geräts für Pinkytrip.</p>`,
+    off: `<p class="muted">Du bekommst Bescheid bei neuen Zielen, Erinnerungen vor Fristen und wenn das Ergebnis feststeht.</p><button class="btn primary block on">Mitteilungen aktivieren</button>`,
+    on: `<p class="muted">Mitteilungen sind an.</p><button class="btn secondary block off">Ausschalten</button>`
+  }[st];
+  openSheet(`<h2>Mitteilungen</h2>${body}<button class="btn ghost cancel">Schließen</button>`, (wrap) => {
+    $('.cancel', wrap).onclick = closeSheet;
+    const inst = $('.inst', wrap); if (inst) inst.onclick = installSheet;
+    const on = $('.on', wrap);
+    if (on) on.onclick = async () => {
+      on.disabled = true;
+      try { await enablePush(); closeSheet(); toast('Mitteilungen sind an'); if (onChange) onChange(); } catch (err) { on.disabled = false; toast(errorText(err)); }
+    };
+    const off = $('.off', wrap);
+    if (off) off.onclick = async () => {
+      try { await disablePush(); closeSheet(); toast('Mitteilungen sind aus'); if (onChange) onChange(); } catch (err) { toast(errorText(err)); }
+    };
+  });
+}
+
+function renderNewPassword() {
+  render(`
+    <div class="content" style="justify-content:center;gap:22px">
+      <span class="wordmark" style="font-size:22px">pinkytrip</span>
+      <h1>Neues Passwort</h1>
+      <form class="np-form" style="display:flex;flex-direction:column;gap:16px" novalidate>
+        <div class="field"><label for="np">Neues Passwort</label><input class="input" id="np" type="password" autocomplete="new-password" minlength="6" required></div>
+        <button class="btn primary block" type="submit">Speichern</button>
+      </form>
+    </div>`);
+  $('.np-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const password = $('#np').value;
+    if (password.length < 6) return toast('Mindestens 6 Zeichen.');
+    const { error } = await sb.auth.updateUser({ password });
+    if (error) return toast(errorText(error));
+    toast('Passwort gespeichert');
+    location.hash = '#/';
+    route();
+  };
+}
+
 function renderAuth(mode = 'login') {
   const reg = mode === 'register';
   render(`
@@ -206,9 +317,29 @@ function renderAuth(mode = 'login') {
         <div class="field"><label for="a-pass">Passwort</label><input class="input" id="a-pass" type="password" autocomplete="${reg ? 'new-password' : 'current-password'}" minlength="6" required></div>
         <button class="btn primary block" type="submit">${reg ? 'Registrieren' : 'Anmelden'}</button>
       </form>
+      ${reg ? '' : '<button class="btn ghost forgot" style="margin-top:-12px;font-size:15px;color:var(--muted)">Passwort vergessen?</button>'}
       <button class="btn ghost switch">${reg ? 'Ich habe schon ein Konto' : 'Neu hier? Konto anlegen'}</button>
     </div>`);
   $('.switch').onclick = () => renderAuth(reg ? 'login' : 'register');
+  const fg = $('.forgot');
+  if (fg) fg.onclick = () => openSheet(`
+    <h2>Passwort vergessen</h2>
+    <p class="muted">Wir schicken dir einen Link, mit dem du ein neues Passwort festlegst.</p>
+    <div class="field"><label for="f-mail">E-Mail</label><input class="input" id="f-mail" type="email" autocomplete="email" value="${esc(($('#a-mail') || {}).value || '')}"></div>
+    <button class="btn primary block send">Link schicken</button>
+    <button class="btn ghost cancel">Abbrechen</button>`, (wrap) => {
+    $('.cancel', wrap).onclick = closeSheet;
+    $('.send', wrap).onclick = async (e) => {
+      const email = $('#f-mail', wrap).value.trim();
+      if (!email) return toast('Bitte gib deine E-Mail ein.');
+      e.target.disabled = true;
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+      e.target.disabled = false;
+      if (error) return toast(errorText(error));
+      closeSheet();
+      toast('Link ist unterwegs. Schau in dein Postfach.');
+    };
+  });
   $('.auth-form').onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button[type=submit]');
@@ -231,6 +362,7 @@ function renderAuth(mode = 'login') {
         state.user = data.user;
       }
       await loadProfile();
+      syncPush();
       const pending = load('pendingJoin');
       if (pending) { store('pendingJoin', null); location.hash = '#/j/' + pending; }
       route();
@@ -271,6 +403,7 @@ function drawHome(trips, feed, keepScroll = false) {
         </div>
         <a class="icon-btn" href="#/neu" aria-label="Neue Reise">${icon.plus}</a>
       </div>
+      ${isIOS() && !isStandalone() && !load('hideInstall') ? `<div class="install-card"><span class="icon-tile"><img src="icons/icon-192.png" alt="" width="36" height="36" style="border-radius:10px"></span><span class="grow" style="display:flex;flex-direction:column;gap:2px;flex:1"><span style="font-size:15px;font-weight:600">Pinkytrip als App</span><span class="small muted">Für Mitteilungen auf den Home-Bildschirm legen</span></span><button class="text-link inst-how" style="font-size:14px">So geht's</button><button class="x-btn inst-x" aria-label="Ausblenden">×</button></div>` : ''}
       ${trips.length ? `
       <section style="display:flex;flex-direction:column;gap:8px">
         <h2 class="section-title">Für dich zu tun</h2>
@@ -284,9 +417,9 @@ function drawHome(trips, feed, keepScroll = false) {
       <section style="display:flex;flex-direction:column;gap:8px">
         <div class="between"><h2 class="section-title">Deine Reisen</h2>${trips.length ? '<a class="text-link" href="#/reisen" style="font-size:14px">Alle</a>' : ''}</div>
         ${trips.length ? `<div class="trip-tiles">${trips.slice(0, 4).map((t) => `
-          <a class="trip-tile" href="#/reise/${t.id}">
+          <a class="trip-tile" href="${tripHref(t)}">
             <span class="swatch" style="background:${tripBg(t)}"></span>
-            <span class="body"><span class="title">${esc(t.name)}</span><span class="sub">${t.days} Tage · ${t.members} ${t.members === 1 ? 'Person' : 'Personen'}</span></span>
+            <span class="body"><span class="title">${esc(t.name)}</span><span class="sub">${t.fixed_destination_id && t.fixed_start ? esc(t.fixedName) + ' · ' + countdownShort(t.fixed_start) : t.days + ' Tage · ' + t.members + ' ' + (t.members === 1 ? 'Person' : 'Personen')}</span></span>
           </a>`).join('')}</div>`
         : `<div class="dashed" style="display:flex;flex-direction:column;gap:12px;align-items:flex-start">
              <p class="muted">Noch keine Reise. Leg eine an oder tritt einer mit Code bei.</p>
@@ -296,6 +429,8 @@ function drawHome(trips, feed, keepScroll = false) {
     </div>`, { tab: 'home', keepScroll });
   const jc = $('.join-code');
   if (jc) jc.onclick = openCodeSheet;
+  const ih = $('.inst-how'); if (ih) ih.onclick = installSheet;
+  const ix = $('.inst-x'); if (ix) ix.onclick = () => { store('hideInstall', '1'); $('.install-card').remove(); };
 }
 
 async function renderTrips() {
@@ -306,7 +441,7 @@ async function renderTrips() {
     <div class="content">
       <div class="between"><h1>Reisen</h1><a class="icon-btn" href="#/neu" aria-label="Neue Reise">${icon.plus}</a></div>
       ${trips.map((t) => `
-        <a class="trip-card" href="#/reise/${t.id}">
+        <a class="trip-card" href="${tripHref(t)}">
           <div class="between">
             <div class="row" style="gap:12px;min-width:0"><span class="trip-thumb" style="background:${tripBg(t)}"></span><div style="display:flex;flex-direction:column;gap:2px;min-width:0"><span class="name">${esc(t.name)}</span><span class="muted" style="font-size:14px">${t.days} Tage · ${t.members} ${t.members === 1 ? 'Person' : 'Personen'}</span></div></div>
             ${icon.chevron}
@@ -579,6 +714,8 @@ async function uploadImage(path, file, max) {
   if (error) throw error;
   return sb.storage.from('media').getPublicUrl(path).data.publicUrl + '?v=' + Date.now();
 }
+const tripHref = (t) => `#/reise/${t.id}${t.fixed_destination_id && t.fixed_start ? '/ergebnis' : ''}`;
+const countdownShort = (iso) => { const d = daysUntil(iso); return d > 1 ? 'in ' + d + ' Tagen' : d === 1 ? 'morgen' : d === 0 ? 'heute' : 'war am ' + shortDay(iso); };
 const hashNum = (s) => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 
 Object.assign(icon, {
@@ -746,6 +883,13 @@ function statusSheet(trip, doneMap, stepName) {
     $('.close-s', wrap).onclick = closeSheet;
     const r = $('.remind', wrap);
     if (r) r.onclick = async () => {
+      const step = /Kalender/.test(stepName) ? 'kalender' : /swipen/.test(stepName) ? 'ziele' : 'abstimmung';
+      r.disabled = true;
+      const { data: n, error } = await sb.rpc('remind_members', { p_trip: trip.id, p_step: step });
+      r.disabled = false;
+      if (error && /erinnert/i.test(error.message)) return toast(error.message);
+      if (!error && n >= open.length) { closeSheet(); return toast(n === 1 ? 'Erinnerung verschickt' : 'Erinnerungen verschickt'); }
+      if (!error && n > 0) toast(`${n} von ${open.length} per Mitteilung erinnert – den Rest per Chat`);
       const text = `${open.map((o) => o.name).join(', ')}: bei „${trip.name}“ fehlt noch dein Teil (${stepName}). Frist: ${deadlineText(trip.deadline_ziele)}`;
       const url = `${location.origin}${location.pathname}#/reise/${trip.id}`;
       if (navigator.share) { try { await navigator.share({ title: 'Pinkytrip', text, url }); } catch (e) { /* abgebrochen */ } }
@@ -1224,11 +1368,59 @@ async function renderErgebnis(id, tab = 'ziel') {
     votes: Object.fromEntries(votes.map((x) => [x.period_id, x.vote])),
     rankDone: Object.fromEntries(progress.map((x) => [x.user_id, x.rank_done])),
     votesDone: Object.fromEntries(progress.map((x) => [x.user_id, x.votes_done])),
-    changing: false, pickZiel: null, pickZeit: null, drag: null
+    changing: false, pickZiel: null, pickZeit: null, drag: null, showVote: false
   };
   const destById = Object.fromEntries(dests.map((x) => [x.id, x]));
 
+  const drawFixed = () => {
+    const dest = destById[trip.fixed_destination_id] || { name: '', country: '' };
+    const d = daysUntil(trip.fixed_start);
+    const endD = daysUntil(addDays(trip.fixed_start, trip.days - 1));
+    const count = d > 1 ? 'noch ' + d + ' Tage' : d === 1 ? 'morgen' : d === 0 ? 'heute geht’s los' : endD >= 0 ? 'läuft gerade' : 'vorbei';
+    $('.erg-body').innerHTML = `
+      <div class="erg-list" style="padding:16px 20px calc(110px + var(--safe-bottom));display:flex;flex-direction:column;gap:12px">
+        <div class="fixed-card">
+          <span class="cover" style="background:${tripBg(trip)}"></span>
+          <div class="body">
+            <span class="chip ok" style="align-self:flex-start">Eure Reise steht</span>
+            <span class="big">${esc(dest.name)}</span>
+            ${dest.country ? `<span class="muted">${esc(dest.country)}</span>` : ''}
+            <div class="facts">
+              <div><span class="k">Zeitraum</span><span class="v">${esc(periodLabel(trip.fixed_start, trip.days))}</span></div>
+              <div><span class="k">Countdown</span><span class="v">${count}</span></div>
+            </div>
+            <div class="row" style="gap:6px;flex-wrap:wrap">${trip.members.map((m) => avatarHtml(m.user_id, m.name, m.avatar_url, { me: m.user_id === me })).join('')}</div>
+          </div>
+        </div>
+        <button class="btn primary block ics">In Kalender eintragen</button>
+        <button class="btn secondary block share-trip">Teilen</button>
+        <button class="btn ghost show-vote" style="font-size:15px;color:var(--muted)">Abstimmung ansehen${isOwner ? ' oder ändern' : ''}</button>
+      </div>`;
+    const root = $('.erg-body');
+    $('.show-vote', root).onclick = () => { st.showVote = true; draw(); };
+    $('.share-trip', root).onclick = async () => {
+      const text = `${trip.name}: ${dest.name}, ${periodLabel(trip.fixed_start, trip.days)}`;
+      if (navigator.share) { try { await navigator.share({ title: 'Pinkytrip', text }); } catch (e) { /* abgebrochen */ } }
+      else { try { await navigator.clipboard.writeText(text); toast('Kopiert'); } catch (e) { toast(text); } }
+    };
+    $('.ics', root).onclick = () => {
+      const ymd = (iso) => iso.replace(/-/g, '');
+      const txt = (v) => String(v || '').replace(/[\\;,]/g, (c) => '\\' + c).replace(/\n/g, ' ');
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+      const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Pinkytrip//DE', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
+        `UID:${trip.id}@pinkytrip`, `DTSTAMP:${stamp}`,
+        `DTSTART;VALUE=DATE:${ymd(trip.fixed_start)}`, `DTEND;VALUE=DATE:${ymd(addDays(trip.fixed_start, trip.days))}`,
+        `SUMMARY:${txt(trip.name + ': ' + dest.name)}`, `LOCATION:${txt([dest.name, dest.country].filter(Boolean).join(', '))}`,
+        'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+      const a = document.createElement('a');
+      a.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics);
+      a.download = (trip.name.replace(/[^\wäöüÄÖÜß -]/g, '') || 'reise') + '.ics';
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+  };
+
   const draw = () => {
+    if (trip.fixed_destination_id && trip.fixed_start && !st.showVote && !st.changing) return drawFixed();
     const isZiel = st.tab === 'ziel';
     const doneMap = isZiel ? st.rankDone : st.votesDone;
     const doneCount = trip.members.filter((m) => doneMap[m.user_id]).length;
@@ -1283,7 +1475,7 @@ async function renderErgebnis(id, tab = 'ziel') {
         <button class="t-ziel ${isZiel ? 'on' : ''}" aria-pressed="${isZiel}">Ziel</button>
         <button class="t-zeit ${!isZiel ? 'on' : ''}" aria-pressed="${!isZiel}">Zeitraum</button>
       </div>
-      <div class="erg-list" style="padding:12px 20px 24px;display:flex;flex-direction:column;gap:10px">${body}</div>
+      <div class="erg-list" style="padding:12px 20px 24px;display:flex;flex-direction:column;gap:10px">${body}${st.showVote && trip.fixed_destination_id && trip.fixed_start ? '<button class="btn ghost back-fixed" style="font-size:15px;color:var(--muted)">Zurück zur Übersicht</button>' : ''}</div>
       ${footer ? `<div class="bottom-bar">${footer}</div>` : ''}`;
     const fb = $('.erg-body .bottom-bar');
     $('.erg-body .erg-list').style.paddingBottom = `calc(${(fb ? fb.offsetHeight : 0) + 96}px + var(--safe-bottom))`;
@@ -1296,6 +1488,7 @@ async function renderErgebnis(id, tab = 'ziel') {
     if (error) return toast(errorText(error));
     Object.assign(trip, patch);
     st.changing = false;
+    if (trip.fixed_destination_id && trip.fixed_start) st.showVote = false;
     toast(msg);
     draw();
   };
@@ -1382,6 +1575,7 @@ async function renderErgebnis(id, tab = 'ziel') {
     root.querySelectorAll('[data-pick]').forEach((row) => {
       row.onclick = () => { if (!st.changing) return; if (st.tab === 'ziel') st.pickZiel = row.dataset.pick; else st.pickZeit = row.dataset.pick; draw(); };
     });
+    const bf = $('.back-fixed', root); if (bf) bf.onclick = () => { st.showVote = false; st.changing = false; draw(); };
     const ch = $('.change', root); if (ch) ch.onclick = () => { st.changing = !st.changing; if (!st.changing) { st.pickZiel = null; st.pickZeit = null; } draw(); };
     const od = $('.other-date', root);
     if (od) od.onclick = () => {
@@ -1510,18 +1704,28 @@ async function loadFeed(trips) {
   const news = [];
   if (!trips.length) return { todos, news };
   const ids = trips.map((t) => t.id);
-  const since = new Date(Date.now() - 7 * 86400000).toISOString();
-  const [prog, dests, mineRes, mem] = await Promise.all([
+  const since = new Date(Date.now() - 30 * 86400000).toISOString();
+  const [prog, ev] = await Promise.all([
     Promise.all(trips.map((t) => sb.rpc('trip_progress', { p_trip: t.id }))),
-    sb.from('destinations').select('id, trip_id, created_at').in('trip_id', ids).gte('created_at', since),
-    sb.from('my_destination_ids').select('id'),
-    sb.from('trip_members').select('trip_id, user_id, joined_at, cal_done_at').in('trip_id', ids)
+    sb.from('trip_news').select('id, trip_id, kind, actor_id, actor_name, payload, created_at').in('trip_id', ids)
+      .gte('created_at', since).order('created_at', { ascending: false }).limit(80)
   ]);
-  const mine = new Set(((mineRes.data) || []).map((x) => x.id));
-  const others = (mem.data || []).filter((m) => m.user_id !== state.user.id);
-  const profIds = [...new Set(others.map((m) => m.user_id))];
-  const { data: profs } = profIds.length ? await sb.from('profiles').select('id, display_name').in('id', profIds) : { data: [] };
-  const nameOf = Object.fromEntries((profs || []).map((p) => [p.id, p.display_name || 'Jemand']));
+  if (ev.error) throw ev.error;
+  const seen = state.profile.news_seen_at ? new Date(state.profile.news_seen_at).getTime() : 0;
+  const tripById = Object.fromEntries(trips.map((t) => [t.id, t]));
+  (ev.data || []).forEach((e) => {
+    const t = tripById[e.trip_id];
+    const n = t && newsItem(e, t);
+    if (n) news.push({ ...n, t, at: new Date(e.created_at).getTime() });
+  });
+  trips.forEach((t) => {
+    // Ergebnis-Hinweis, falls die Frist von selbst abgelaufen ist
+    if (t.deadline_abstimmung && !(t.fixed_destination_id && t.fixed_start) && !news.some((n) => n.t === t && n.key === 'results_ready')) {
+      const end = new Date(addDays(t.deadline_abstimmung, 1) + 'T00:00:00').getTime();
+      if (end <= Date.now() && end > Date.now() - 30 * 86400000) news.push({ t, at: end, key: 'results_ready', title: 'Abstimmung beendet – Ergebnis ansehen', href: `#/reise/${t.id}/ergebnis`, kind: 'vote' });
+    }
+  });
+  news.forEach((n) => { n.unread = n.at > seen; });
   trips.forEach((t, i) => {
     const rows = (prog[i] && prog[i].data) || [];
     const meRow = rows.find((r) => r.user_id === state.user.id) || {};
@@ -1531,20 +1735,6 @@ async function loadFeed(trips) {
       if (open(t.deadline_kalender) && !meRow.cal_done) todos.push({ t, href: `#/reise/${t.id}/kalender`, title: 'Kalender eintragen', due: t.deadline_kalender, kind: 'cal' });
       if (open(t.deadline_abstimmung) && (!meRow.rank_done || !meRow.votes_done) && daysUntil(t.deadline_kalender || todayIso()) < 7) todos.push({ t, href: `#/reise/${t.id}/ergebnis`, title: 'Abstimmen', due: t.deadline_abstimmung, kind: 'vote' });
     }
-    const seen = Number(load('seen:' + t.id) || 0);
-    const newDests = (dests.data || []).filter((d) => d.trip_id === t.id && !mine.has(d.id));
-    if (newDests.length) {
-      const at = Math.max(...newDests.map((d) => new Date(d.created_at).getTime()));
-      news.push({ t, at, href: `#/reise/${t.id}`, title: newDests.length === 1 ? '1 neues Ziel vorgeschlagen' : newDests.length + ' neue Ziele vorgeschlagen', kind: 'pin', unread: at > seen });
-    }
-    others.filter((m) => m.trip_id === t.id).forEach((m) => {
-      const j = new Date(m.joined_at).getTime();
-      if (j > Date.now() - 7 * 86400000) news.push({ t, at: j, href: `#/reise/${t.id}/einstellungen`, title: nameOf[m.user_id] + ' ist beigetreten', kind: 'user', unread: j > seen });
-      if (m.cal_done_at) {
-        const c = new Date(m.cal_done_at).getTime();
-        if (c > Date.now() - 7 * 86400000) news.push({ t, at: c, href: `#/reise/${t.id}/kalender`, title: nameOf[m.user_id] + ' hat den Kalender eingetragen', kind: 'cal', unread: c > seen });
-      }
-    });
   });
   todos.sort((a, b) => (a.due < b.due ? -1 : 1));
   news.sort((a, b) => b.at - a.at);
@@ -1555,8 +1745,32 @@ const feedIcon = (k) => ({
   pin: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z"/></svg>',
   cal: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   vote: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/></svg>',
+  check: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  clock: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   user: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg>'
 }[k] || '');
+
+const STEP_NAME = { ziele: 'Ziele', kalender: 'Kalender', abstimmung: 'Abstimmung' };
+const STEP_PATH = { ziele: '', kalender: '/kalender', abstimmung: '/ergebnis' };
+function newsItem(e, t) {
+  const who = e.actor_name || 'Jemand';
+  const p = e.payload || {};
+  const base = `#/reise/${t.id}`;
+  switch (e.kind) {
+    case 'destination_added': return { key: e.kind, title: `Neues Ziel: ${p.name}`, href: base, kind: 'pin' };
+    case 'member_joined': return { key: e.kind, title: `${who} ist beigetreten`, href: base + '/einstellungen', kind: 'user' };
+    case 'member_left': return { key: e.kind, title: `${who} hat die Reise verlassen`, href: base + '/einstellungen', kind: 'user' };
+    case 'calendar_done': return { key: e.kind, title: `${who} hat den Kalender eingetragen`, href: base + '/kalender', kind: 'cal' };
+    case 'ranked': return { key: e.kind, title: `${who} hat abgestimmt`, href: base + '/ergebnis', kind: 'vote' };
+    case 'period_added': return { key: e.kind, title: `Neuer Zeitraum: ${periodLabel(p.start, t.days)}`, href: base + '/ergebnis', kind: 'cal' };
+    case 'dest_fixed': return { key: e.kind, title: `Ziel steht fest: ${p.name}`, href: base + '/ergebnis', kind: 'check' };
+    case 'date_fixed': return { key: e.kind, title: `Zeitraum steht fest: ${periodLabel(p.start, p.days || t.days)}`, href: base + '/ergebnis', kind: 'check' };
+    case 'owner_changed': return { key: e.kind, title: e.actor_id === state.user.id ? 'Du bist jetzt Organisator' : `${who} ist jetzt Organisator`, href: base + '/einstellungen', kind: 'user' };
+    case 'deadline_changed': return { key: e.kind, title: `Neue Frist ${STEP_NAME[p.step] || ''}: ${dayLabel(p.date)}`, href: base + (STEP_PATH[p.step] || ''), kind: 'clock' };
+    case 'results_ready': return { key: e.kind, title: 'Abstimmung beendet – Ergebnis ansehen', href: base + '/ergebnis', kind: 'vote' };
+    default: return null;
+  }
+}
 
 const ago = (ts) => { const h = Math.round((Date.now() - ts) / 3600000); return h < 1 ? 'gerade eben' : h < 24 ? 'vor ' + h + ' Std.' : h < 48 ? 'gestern' : 'vor ' + Math.round(h / 24) + ' Tagen'; };
 const newsRow = (n) => `<a class="list-row" href="${n.href}"><span class="icon-tile">${feedIcon(n.kind)}</span><span class="grow"><span class="title" style="font-size:15px">${esc(n.title)}</span><span class="sub">${esc(n.t.name)} · ${ago(n.at)}</span></span>${n.unread ? '<span class="unread" aria-label="neu"></span>' : ''}</a>`;
@@ -1566,13 +1780,19 @@ async function renderNews() {
   let feed = { news: [] };
   try { feed = await loadFeed(await myTrips()); } catch (err) { toast(errorText(err)); }
   const neu = feed.news.filter((n) => n.unread), alt = feed.news.filter((n) => !n.unread);
+  if (neu.length) {
+    const now = new Date().toISOString();
+    sb.from('profiles').update({ news_seen_at: now }).eq('id', state.user.id).then(({ error }) => {
+      if (!error) { state.profile.news_seen_at = now; state.cache = {}; }
+    });
+  }
   render(`
     <div class="topbar"><a class="back" href="#/">${icon.back}Home</a></div>
     <div class="content">
       <h1>Neuigkeiten</h1>
       ${!feed.news.length ? '<div class="dashed" style="text-align:center" ><p class="muted">Keine Neuigkeiten</p></div>' : ''}
       ${neu.length ? `<section style="display:flex;flex-direction:column;gap:8px"><h2 class="section-title">Neu</h2><div class="card list">${neu.map(newsRow).join('')}</div></section>` : ''}
-      ${alt.length ? `<section style="display:flex;flex-direction:column;gap:8px"><h2 class="section-title">Diese Woche</h2><div class="card list">${alt.map(newsRow).join('')}</div></section>` : ''}
+      ${alt.length ? `<section style="display:flex;flex-direction:column;gap:8px"><h2 class="section-title">Früher</h2><div class="card list">${alt.map(newsRow).join('')}</div></section>` : ''}
     </div>`, { tab: 'home' });
 }
 
@@ -1594,6 +1814,8 @@ function renderProfile() {
         <button class="btn primary block" type="submit">Speichern</button>
       </form>
       <div class="card list">
+        <button class="list-row push-row"><span class="grow"><span class="title" style="font-weight:500">Mitteilungen</span></span><span class="muted push-st" style="font-size:15px"></span>${icon.chevron}</button>
+        ${isIOS() && !isStandalone() ? `<button class="list-row inst-row"><span class="grow"><span class="title" style="font-weight:500">Als App installieren</span></span>${icon.chevron}</button>` : ''}
         <button class="list-row pw"><span class="grow"><span class="title" style="font-weight:500">Passwort ändern</span></span>${icon.chevron}</button>
         ${(state.user.email || '').toLowerCase() === DEMO_EMAIL ? `<button class="list-row demo-reset"><span class="grow"><span class="title" style="font-weight:500">Demo zurücksetzen</span></span></button>` : ''}
         <button class="list-row logout"><span class="grow"><span class="title" style="font-weight:500">Abmelden</span></span></button>
@@ -1639,6 +1861,10 @@ function renderProfile() {
       closeSheet(); renderProfile();
     };
   });
+  const showPush = () => pushState().then((st) => { const el = $('.push-st'); if (el) el.textContent = st === 'on' ? 'An' : st === 'denied' ? 'Blockiert' : 'Aus'; });
+  showPush();
+  $('.push-row').onclick = () => pushSheet(showPush);
+  const ir = $('.inst-row'); if (ir) ir.onclick = installSheet;
   const dr = $('.demo-reset');
   if (dr) dr.onclick = () => openSheet(`
     <h2>Demo zurücksetzen?</h2>
@@ -1672,7 +1898,7 @@ function renderProfile() {
       toast('Passwort geändert');
     };
   });
-  $('.logout').onclick = async () => { await sb.auth.signOut(); state.user = null; state.profile = null; state.cache = {}; location.hash = '#/'; renderAuth('login'); };
+  $('.logout').onclick = async () => { await unlinkPush(); await sb.auth.signOut(); state.user = null; state.profile = null; state.cache = {}; location.hash = '#/'; renderAuth('login'); };
   $('.delete').onclick = () => openSheet(`
     <h2>Konto wirklich löschen?</h2>
     <p class="muted">Du verlässt alle Reisen und deine Einträge werden gelöscht. Das lässt sich nicht rückgängig machen.</p>
@@ -1732,8 +1958,16 @@ function route() {
 window.addEventListener('hashchange', route);
 
 (async function boot() {
+  const h = location.hash;
+  const recovery = /type=recovery/.test(h);
+  const linkError = /error_code=|error=/.test(h) && !/access_token=/.test(h);
   const { data } = await sb.auth.getSession();
   state.user = data.session ? data.session.user : null;
-  if (state.user) await loadProfile();
+  if (/access_token=|error=/.test(h)) history.replaceState(null, '', location.pathname + '#/');
+  if (state.user) { await loadProfile(); syncPush(); }
+  if (linkError) toast('Der Link ist abgelaufen oder ungültig. Fordere einfach einen neuen an.');
+  if (recovery && state.user) return renderNewPassword();
   route();
 })();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* ohne Mitteilungen weiter */ });
