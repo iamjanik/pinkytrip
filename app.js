@@ -8,7 +8,7 @@ const SUPABASE_KEY = 'sb_publishable_oLUHJobQ4WY8tCAnRGrnHA_PzxmWc2-';
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const app = document.getElementById('app');
-const state = { user: null, profile: null };
+const state = { user: null, profile: null, cache: {} };
 
 // ---------------------------------------------------------------------
 // Hilfen
@@ -69,6 +69,7 @@ const icon = {
   plusDark: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   clock: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   arrow: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#D6245E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"/></svg>',
+  camera: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   share: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>',
   copy: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
   invite: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6"/></svg>',
@@ -86,9 +87,9 @@ function tabbar(active) {
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg}</svg>${label}</a>`).join('')}</nav>`;
 }
 
-function render(html, { tab = null } = {}) {
+function render(html, { tab = null, keepScroll = false } = {}) {
   app.innerHTML = `<div class="screen ${tab ? 'has-tabbar' : ''}">${html}</div>${tab ? tabbar(tab) : ''}`;
-  window.scrollTo(0, 0);
+  if (!keepScroll) window.scrollTo(0, 0);
 }
 
 function openSheet(html, onMount) {
@@ -143,36 +144,38 @@ function monthSheet({ title, value, min, onPick }) {
 // ---------------------------------------------------------------------
 
 async function loadProfile() {
-  const { data } = await sb.from('profiles').select('id, display_name, bundesland').eq('id', state.user.id).maybeSingle();
+  const { data } = await sb.from('profiles').select('id, display_name, bundesland, avatar_url').eq('id', state.user.id).maybeSingle();
   state.profile = data || { id: state.user.id, display_name: '', bundesland: 'HE' };
 }
 
 async function myTrips() {
   const { data: trips, error } = await sb.from('trips')
-    .select('id, name, days, code, owner_id, deadline_ziele, deadline_kalender, deadline_abstimmung, fixed_destination_id, fixed_start, created_at')
+    .select('id, name, days, code, owner_id, color, cover_url, deadline_ziele, deadline_kalender, deadline_abstimmung, fixed_destination_id, fixed_start, created_at')
     .order('created_at', { ascending: false });
   if (error) throw error;
   if (!trips.length) return [];
-  const { data: members } = await sb.from('trip_members').select('trip_id').in('trip_id', trips.map((t) => t.id));
+  const fixedIds = trips.map((t) => t.fixed_destination_id).filter(Boolean);
+  const [{ data: members }, { data: fx }] = await Promise.all([
+    sb.from('trip_members').select('trip_id').in('trip_id', trips.map((t) => t.id)),
+    fixedIds.length ? sb.from('destinations').select('id, name').in('id', fixedIds) : Promise.resolve({ data: [] })
+  ]);
   const count = {};
   (members || []).forEach((m) => { count[m.trip_id] = (count[m.trip_id] || 0) + 1; });
-  const fixedIds = trips.map((t) => t.fixed_destination_id).filter(Boolean);
-  const { data: fx } = fixedIds.length ? await sb.from('destinations').select('id, name').in('id', fixedIds) : { data: [] };
   const fixedName = Object.fromEntries((fx || []).map((d) => [d.id, d.name]));
   return trips.map((t) => ({ ...t, members: count[t.id] || 1, fixedName: fixedName[t.fixed_destination_id] || '' }));
 }
 
 async function tripWithMembers(id) {
   const { data: trip, error } = await sb.from('trips')
-    .select('id, name, days, code, owner_id, earliest_month, latest_month, deadline_ziele, deadline_kalender, deadline_abstimmung')
+    .select('id, name, days, code, owner_id, color, cover_url, earliest_month, latest_month, deadline_ziele, deadline_kalender, deadline_abstimmung')
     .eq('id', id).maybeSingle();
   if (error) throw error;
   if (!trip) return null;
   const { data: members } = await sb.from('trip_members').select('user_id, joined_at').eq('trip_id', id).order('joined_at');
   const ids = (members || []).map((m) => m.user_id);
-  const { data: profiles } = ids.length ? await sb.from('profiles').select('id, display_name').in('id', ids) : { data: [] };
-  const names = Object.fromEntries((profiles || []).map((p) => [p.id, p.display_name]));
-  return { ...trip, members: (members || []).map((m) => ({ ...m, name: names[m.user_id] || 'Ohne Namen' })) };
+  const { data: profiles } = ids.length ? await sb.from('profiles').select('id, display_name, avatar_url').in('id', ids) : { data: [] };
+  const prof = Object.fromEntries((profiles || []).map((p) => [p.id, p]));
+  return { ...trip, members: (members || []).map((m) => ({ ...m, name: (prof[m.user_id] || {}).display_name || 'Ohne Namen', avatar_url: (prof[m.user_id] || {}).avatar_url || '' })) };
 }
 
 const inviteLink = (code) => `${location.origin}${location.pathname}#/j/${code}`;
@@ -238,9 +241,19 @@ function renderAuth(mode = 'login') {
 }
 
 async function renderHome() {
-  render(`<div class="content"><span class="wordmark">pinkytrip</span><p class="muted">Lädt …</p></div>`, { tab: 'home' });
+  const cached = state.cache.home;
+  if (cached) drawHome(cached.trips, cached.feed);
+  else render(`<div class="content"><span class="wordmark">pinkytrip</span><p class="muted">Lädt …</p></div>`, { tab: 'home' });
   let trips = [], feed = { todos: [], news: [] };
-  try { trips = await myTrips(); feed = await loadFeed(trips); } catch (err) { toast(errorText(err)); }
+  try { trips = await myTrips(); feed = await loadFeed(trips); } catch (err) { if (!cached) toast(errorText(err)); else return; }
+  if (!/^#?\/?(\?.*)?$/.test(location.hash)) return;
+  const key = JSON.stringify([trips, feed.todos.map((x) => [x.t.id, x.title, x.due]), feed.news.map((x) => [x.title, x.at, x.unread])]);
+  if (cached && cached.key === key) return;
+  state.cache.home = { trips, feed, key };
+  drawHome(trips, feed, !!cached);
+}
+
+function drawHome(trips, feed, keepScroll = false) {
   const name = state.profile.display_name;
   const todoRow = (x) => {
     const d = daysUntil(x.due);
@@ -264,14 +277,14 @@ async function renderHome() {
           : `<div class="row" style="padding:14px;border-radius:20px;background:var(--ok-soft);color:var(--ok)"><span class="icon-tile ok" style="background:var(--surface)">${icon.check.replace('width="30" height="30"', 'width="18" height="18"').replace('#D6245E', 'currentColor')}</span><span style="display:flex;flex-direction:column;gap:1px"><span style="font-size:15px;font-weight:600">Alles erledigt</span><span class="small">Wir melden uns, wenn es weitergeht.</span></span></div>`}
       </section>
       <section style="display:flex;flex-direction:column;gap:8px">
-        <div class="between"><h2 class="section-title">Neuigkeiten</h2>${feed.news.length ? '<a class="text-link" href="#/neuigkeiten" style="font-size:14px">Alle</a>' : ''}</div>
+        <div class="between"><h2 class="section-title">Neuigkeiten</h2><a class="text-link" href="#/neuigkeiten" style="font-size:14px">Alle</a></div>
         ${feed.news.length ? `<div class="card list">${feed.news.slice(0, 3).map(newsRow).join('')}</div>` : '<div class="dashed" style="padding:14px;text-align:center"><span class="muted">Keine Neuigkeiten</span></div>'}
       </section>` : ''}
       <section style="display:flex;flex-direction:column;gap:8px">
         <div class="between"><h2 class="section-title">Deine Reisen</h2>${trips.length ? '<a class="text-link" href="#/reisen" style="font-size:14px">Alle</a>' : ''}</div>
         ${trips.length ? `<div class="trip-tiles">${trips.slice(0, 4).map((t) => `
           <a class="trip-tile" href="#/reise/${t.id}">
-            <span class="swatch" style="background:${TILE_COLORS[hashNum(t.id) % TILE_COLORS.length]}"></span>
+            <span class="swatch" style="background:${tripBg(t)}"></span>
             <span class="body"><span class="title">${esc(t.name)}</span><span class="sub">${t.days} Tage · ${t.members} ${t.members === 1 ? 'Person' : 'Personen'}</span></span>
           </a>`).join('')}</div>`
         : `<div class="dashed" style="display:flex;flex-direction:column;gap:12px;align-items:flex-start">
@@ -279,7 +292,7 @@ async function renderHome() {
              <div class="row"><a class="btn primary" href="#/neu" style="min-height:44px;font-size:15px">Neue Reise</a><button class="btn secondary join-code" style="min-height:44px;font-size:15px">Code eingeben</button></div>
            </div>`}
       </section>
-    </div>`, { tab: 'home' });
+    </div>`, { tab: 'home', keepScroll });
   const jc = $('.join-code');
   if (jc) jc.onclick = openCodeSheet;
 }
@@ -294,7 +307,7 @@ async function renderTrips() {
       ${trips.map((t) => `
         <a class="trip-card" href="#/reise/${t.id}">
           <div class="between">
-            <div style="display:flex;flex-direction:column;gap:2px"><span class="name">${esc(t.name)}</span><span class="muted" style="font-size:14px">${t.days} Tage · ${t.members} ${t.members === 1 ? 'Person' : 'Personen'}</span></div>
+            <div class="row" style="gap:12px;min-width:0"><span class="trip-thumb" style="background:${tripBg(t)}"></span><div style="display:flex;flex-direction:column;gap:2px;min-width:0"><span class="name">${esc(t.name)}</span><span class="muted" style="font-size:14px">${t.days} Tage · ${t.members} ${t.members === 1 ? 'Person' : 'Personen'}</span></div></div>
             ${icon.chevron}
           </div>
           ${tripStatusChip(t) ? `<div class="row">${tripStatusChip(t)}</div>` : ''}
@@ -414,7 +427,7 @@ async function renderInvite(id) {
 function memberRow(m, trip) {
   const me = m.user_id === state.user.id;
   return `<div class="list-row">
-    <span class="avatar ${me ? 'me' : ''}" style="${me ? '' : 'background:' + colorFor(m.user_id)}">${me ? 'Du' : esc(initials(m.name))}</span>
+    ${avatarHtml(m.user_id, m.name, m.avatar_url, { me })}
     <span class="grow"><span class="title" style="font-weight:500;font-size:15px">${me ? 'Du' : esc(m.name)}</span></span>
     ${m.user_id === trip.owner_id ? '<span class="badge-org">Organisator</span>' : ''}
   </div>`;
@@ -541,6 +554,30 @@ const ART = {
   _: ['huegel', '#F9DCE5', '#FFF1D6', '#E9A3B9', '#B4466E']
 };
 const TILE_COLORS = ['#F6C98B', '#BFD9EA', '#CDEBD8', '#F4D3D8', '#FFD9A8', '#D7E6E3'];
+const safeUrl = (u) => String(u || '').replace(/[^\w\-.:/?=&%]/g, '');
+const tripBg = (t) => (t.cover_url ? `center / cover no-repeat url(${safeUrl(t.cover_url)})` : (t.color || TILE_COLORS[hashNum(t.id) % TILE_COLORS.length]));
+function avatarHtml(id, name, url, { me = false, size = 36, du = true } = {}) {
+  const box = `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.36)}px;`;
+  if (url) return `<span class="avatar" style="${box}"><img src="${safeUrl(url)}" alt=""></span>`;
+  return `<span class="avatar ${me ? 'me' : ''}" style="${box}${me ? '' : 'background:' + colorFor(id)}">${me && du ? 'Du' : esc(initials(name))}</span>`;
+}
+const pickImage = () => new Promise((res) => {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'image/*';
+  inp.onchange = () => res(inp.files[0] || null);
+  inp.click();
+});
+async function uploadImage(path, file, max) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+  const { error } = await sb.storage.from('media').upload(path, blob, { upsert: true, contentType: 'image/jpeg' });
+  if (error) throw error;
+  return sb.storage.from('media').getPublicUrl(path).data.publicUrl + '?v=' + Date.now();
+}
 const hashNum = (s) => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 
 Object.assign(icon, {
@@ -700,7 +737,7 @@ function statusSheet(trip, doneMap, stepName) {
   openSheet(`
     <h2>Wer ist fertig?</h2>
     <div class="card list">${rows.map((r) => `<div class="list-row">
-      <span class="avatar ${r.me ? 'me' : ''}" style="${r.me ? '' : 'background:' + colorFor(r.user_id)}">${r.me ? 'Du' : esc(initials(r.name))}</span>
+      ${avatarHtml(r.user_id, r.name, r.avatar_url, { me: r.me })}
       <span class="grow"><span class="title" style="font-weight:500;font-size:15px">${r.me ? 'Du' : esc(r.name)}</span></span>
       <span class="status-pill ${r.done ? 'done' : 'open'}">${r.done ? 'Fertig' : 'Offen'}</span></div>`).join('')}</div>
     ${isOwner && open.length ? `<button class="btn primary block remind">${open.length === 1 ? esc(open[0].name) + ' erinnern' : 'Offene erinnern (' + open.length + ')'}</button>` : ''}
@@ -902,7 +939,7 @@ function periodLabel(startIso, days) {
   const a = new Date(startIso + 'T12:00:00');
   const b = new Date(addDays(startIso, days - 1) + 'T12:00:00');
   const same = a.getMonth() === b.getMonth();
-  return `${WD[a.getDay()]} ${a.getDate()}.${same ? '' : ' ' + MONTHS[a.getMonth()]}–${WD[b.getDay()]} ${b.getDate()}. ${MONTHS[b.getMonth()]}`;
+  return `${WD[a.getDay()]} ${a.getDate()}.${same ? '' : ' ' + MONTHS[a.getMonth()]} – ${WD[b.getDay()]} ${b.getDate()}. ${MONTHS[b.getMonth()]}`;
 }
 
 const holidayCache = {};
@@ -910,6 +947,7 @@ async function loadHolidays(from, to) {
   const sub = 'DE-' + ((state.profile && state.profile.bundesland) || 'HE');
   const key = sub + from + to;
   if (holidayCache[key]) return holidayCache[key];
+  try { const saved = JSON.parse(load('hol:' + key) || 'null'); if (saved && Date.now() - saved.t < 30 * 86400000) return (holidayCache[key] = saved.map); } catch (e) { /* neu laden */ }
   const q = `countryIsoCode=DE&subdivisionCode=${sub}&languageIsoCode=DE&validFrom=${from}&validTo=${to}`;
   const map = {};
   try {
@@ -923,6 +961,7 @@ async function loadHolidays(from, to) {
     });
     add(school, 'ferien');
     add(pub, 'feiertag');
+    if (Object.keys(map).length) store('hol:' + key, JSON.stringify({ t: Date.now(), map }));
   } catch (e) { /* ohne Ferien weiter */ }
   holidayCache[key] = map;
   return map;
@@ -1141,12 +1180,11 @@ async function renderKalender(id) {
 
 async function renderErgebnis(id, tab = 'ziel') {
   render(`<div class="content"><p class="muted">Lädt …</p></div>`, { tab: 'reisen' });
-  let trip, dests, stats, ranking, periods, votes, progress, results;
+  let trip, dests, stats, ranking, periods, votes, progress, results, details;
   try {
-    trip = await tripWithMembers(id);
+    [trip] = await Promise.all([tripWithMembers(id), sb.rpc('refresh_auto_periods', { p_trip: id })]);
     if (!trip) return renderNotFound();
-    await sb.rpc('refresh_auto_periods', { p_trip: id });
-    const [{ data: full }, d, s, r, p, v, pr, res] = await Promise.all([
+    const [{ data: full }, d, s, r, p, v, pr, res, det] = await Promise.all([
       sb.from('trips').select('fixed_destination_id, fixed_start').eq('id', id).maybeSingle(),
       sb.from('destinations').select(DEST_COLS).eq('trip_id', id),
       sb.rpc('destination_stats', { p_trip: id }),
@@ -1154,11 +1192,12 @@ async function renderErgebnis(id, tab = 'ziel') {
       sb.from('periods').select('id, start_date, is_auto').eq('trip_id', id).order('start_date'),
       sb.from('period_votes').select('period_id, vote').eq('trip_id', id).eq('user_id', state.user.id),
       sb.rpc('trip_progress', { p_trip: id }),
-      sb.rpc('trip_results', { p_trip: id })
+      sb.rpc('trip_results', { p_trip: id }),
+      sb.rpc('trip_result_details', { p_trip: id })
     ]);
     for (const x of [d, s, r, p, v, pr, res]) if (x.error) throw x.error;
     Object.assign(trip, full || {});
-    dests = d.data || []; stats = s.data || []; ranking = r.data; periods = p.data || []; votes = v.data || []; progress = pr.data || []; results = res.data || [];
+    dests = d.data || []; stats = s.data || []; ranking = r.data; periods = p.data || []; votes = v.data || []; progress = pr.data || []; results = res.data || []; details = (det && !det.error && det.data) || [];
   } catch (err) { toast(errorText(err)); return renderNotFound(); }
   markSeen(id);
 
@@ -1175,6 +1214,9 @@ async function renderErgebnis(id, tab = 'ziel') {
   let order = ranking ? ranking.destination_ids.filter((x) => ids.includes(x)) : [];
   ids.sort((a, b) => likes(b) - likes(a)).forEach((x) => { if (!order.includes(x)) order.push(x); });
   const scoreBy = Object.fromEntries(results.map((x) => [x.item_id, x.score]));
+  const detBy = Object.fromEntries(details.map((x) => [x.item_id, x]));
+  const zielInfo = (x) => { const q = detBy[x]; return q && q.avg_rank != null ? 'Ø Platz ' + String(Math.round(q.avg_rank * 10) / 10).replace('.', ',') : ''; };
+  const zeitInfo = (pid) => { const q = detBy[pid]; if (!q) return ''; return [q.ja && q.ja + '× Ja', q.vielleicht && q.vielleicht + '× Vielleicht', q.nein && q.nein + '× Nein'].filter(Boolean).join(' · ') || 'Keine Stimmen'; };
   const myRow = progress.find((x) => x.user_id === me) || {};
   const st = {
     tab, order, sent: !!myRow.rank_done && !!ranking,
@@ -1198,8 +1240,8 @@ async function renderErgebnis(id, tab = 'ziel') {
         const winner = st.pickZiel || trip.fixed_destination_id || ranked[0];
         const confirmed = !!trip.fixed_destination_id && !st.changing;
         body = `<div class="winner ${confirmed ? 'ok' : ''}"><span class="small" style="font-weight:600">${confirmed ? 'Bestätigt' : st.changing ? 'Tipp eine Option an' : 'Gewonnen'}</span><span class="big">${esc(destById[winner] ? destById[winner].name : '')}</span></div>
-          ${ranked.map((x, i) => `<div class="rank-row ${x === winner ? 'chosen' : ''}" data-pick="${x}"><span class="rank-num">${i + 1}</span><span class="grow" style="flex:1"><span style="font-size:17px;font-weight:600">${esc(destById[x].name)}</span><br><span class="small muted">${(scoreBy[x] || 0) === 1 ? '1 Punkt' : (scoreBy[x] || 0) + ' Punkte'}</span></span></div>`).join('')}`;
-        if (isOwner && !confirmed) footer = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn secondary change">${st.changing ? 'Fertig' : 'Ändern'}</button><button class="btn primary confirm-z">Bestätigen</button></div>`;
+          ${ranked.map((x, i) => `<div class="rank-row ${x === winner ? 'chosen' : ''}" data-pick="${x}"><span class="rank-num">${i + 1}</span><span class="grow" style="flex:1"><span style="font-size:17px;font-weight:600">${esc(destById[x].name)}</span><br><span class="small muted">${zielInfo(x)}</span></span></div>`).join('')}`;
+        if (isOwner) footer = confirmed ? `<button class="btn secondary block change">Ändern</button>` : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn secondary change">${st.changing ? 'Abbrechen' : 'Ändern'}</button><button class="btn primary confirm-z">Bestätigen</button></div>`;
       } else {
         body = `<div class="rank-list" style="display:flex;flex-direction:column;gap:10px">${order.map((x, i) => `
           <div class="rank-row ${st.drag === i ? 'dragging' : ''}" data-pos="${i}">
@@ -1221,8 +1263,8 @@ async function renderErgebnis(id, tab = 'ziel') {
         const w = scored.find((p) => p.id === winner);
         const confirmed = !!trip.fixed_start && !st.changing;
         body = (w ? `<div class="winner ${confirmed ? 'ok' : ''}"><span class="small" style="font-weight:600">${confirmed ? 'Bestätigt' : st.changing ? 'Tipp eine Option an' : 'Gewonnen'}</span><span class="big">${esc(periodLabel(w.start_date, trip.days))}</span></div>` : '<p class="muted">Keine Zeiträume.</p>')
-          + ranked.map((p) => `<div class="rank-row ${p.id === winner ? 'chosen' : ''}" data-pick="${p.id}"><span style="flex:1"><span style="font-size:16px;font-weight:600">${esc(periodLabel(p.start_date, trip.days))}</span><br><span class="small muted">${p.score === 1 ? '1 Punkt' : p.score + ' Punkte'}</span></span></div>`).join('');
-        if (isOwner && !confirmed && w) footer = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn secondary change">${st.changing ? 'Fertig' : 'Ändern'}</button><button class="btn primary confirm-t">Bestätigen</button></div>`;
+          + ranked.map((p) => `<div class="rank-row ${p.id === winner ? 'chosen' : ''}" data-pick="${p.id}"><span style="flex:1"><span style="font-size:16px;font-weight:600">${esc(periodLabel(p.start_date, trip.days))}</span><br><span class="small muted">${zeitInfo(p.id)}</span></span></div>`).join('');
+        if (isOwner && w) footer = confirmed ? `<button class="btn secondary block change">Ändern</button>` : (st.changing ? `<button class="btn block other-date" style="border:1.5px dashed var(--line-strong);background:none;color:var(--text);font-size:15px">Anderen Zeitraum wählen</button>` : '') + `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn secondary change">${st.changing ? 'Abbrechen' : 'Ändern'}</button><button class="btn primary confirm-t">Bestätigen</button></div>`;
       } else {
         body = (scored.length ? scored.map((p) => `
           <div class="card" style="padding:14px;border-radius:20px;display:flex;flex-direction:column;gap:10px">
@@ -1240,8 +1282,10 @@ async function renderErgebnis(id, tab = 'ziel') {
         <button class="t-ziel ${isZiel ? 'on' : ''}" aria-pressed="${isZiel}">Ziel</button>
         <button class="t-zeit ${!isZiel ? 'on' : ''}" aria-pressed="${!isZiel}">Zeitraum</button>
       </div>
-      <div style="padding:12px 20px ${footer ? 170 : 24}px;display:flex;flex-direction:column;gap:10px">${body}</div>
+      <div class="erg-list" style="padding:12px 20px 24px;display:flex;flex-direction:column;gap:10px">${body}</div>
       ${footer ? `<div class="bottom-bar">${footer}</div>` : ''}`;
+    const fb = $('.erg-body .bottom-bar');
+    $('.erg-body .erg-list').style.paddingBottom = `calc(${(fb ? fb.offsetHeight : 0) + 96}px + var(--safe-bottom))`;
     if (over) { const dl = $('.erg-body .deadline .text'); dl.className = 'text ok'; dl.innerHTML = icon.clock + '<span>Abstimmung beendet</span>'; }
     bind();
   };
@@ -1337,7 +1381,23 @@ async function renderErgebnis(id, tab = 'ziel') {
     root.querySelectorAll('[data-pick]').forEach((row) => {
       row.onclick = () => { if (!st.changing) return; if (st.tab === 'ziel') st.pickZiel = row.dataset.pick; else st.pickZeit = row.dataset.pick; draw(); };
     });
-    const ch = $('.change', root); if (ch) ch.onclick = () => { st.changing = !st.changing; draw(); };
+    const ch = $('.change', root); if (ch) ch.onclick = () => { st.changing = !st.changing; if (!st.changing) { st.pickZiel = null; st.pickZeit = null; } draw(); };
+    const od = $('.other-date', root);
+    if (od) od.onclick = () => {
+      const latestStart = addDays(endOfMonth(trip.latest_month), -(trip.days - 1));
+      dayPickerSheet({
+        title: 'Erster Reisetag', min: trip.earliest_month, max: latestStart,
+        onPick: async (d) => {
+          let pr = periods.find((x) => x.start_date === d);
+          if (!pr) {
+            const { data, error } = await sb.from('periods').insert({ trip_id: trip.id, start_date: d }).select('id, start_date, is_auto').single();
+            if (error) return toast(errorText(error));
+            pr = data; periods.push(pr);
+          }
+          saveTrip({ fixed_start: pr.start_date }, 'Zeitraum bestätigt');
+        }
+      });
+    };
     const cz = $('.confirm-z', root);
     if (cz) cz.onclick = () => { const w = $('.rank-row.chosen', root); if (w) saveTrip({ fixed_destination_id: w.dataset.pick }, 'Ziel bestätigt'); };
     const ct = $('.confirm-t', root);
@@ -1366,9 +1426,38 @@ async function renderErgebnis(id, tab = 'ziel') {
 // Einstellungen für den Organisator
 // ---------------------------------------------------------------------
 
+const COVER_COLORS = ['#F6C98B', '#FFD9A8', '#F4D3D8', '#E9C6E0', '#BFD9EA', '#D7E6E3', '#CDEBD8', '#E6DCCB'];
+function coverField(trip) {
+  const cur = trip.cover_url ? '' : (trip.color || TILE_COLORS[hashNum(trip.id) % TILE_COLORS.length]);
+  return `<div class="field cover-field"><span class="label">Titelbild</span>
+    <span class="cover-preview" style="background:${tripBg(trip)}"></span>
+    <div class="color-row" role="group" aria-label="Farbe">${COVER_COLORS.map((c) => `<button type="button" class="color-dot ${c === cur ? 'on' : ''}" data-c="${c}" style="background:${c}" aria-label="Farbe ${c}" aria-pressed="${c === cur}"></button>`).join('')}</div>
+    <div class="row" style="gap:8px"><button type="button" class="btn secondary s-photo" style="min-height:44px;font-size:15px">${trip.cover_url ? 'Anderes Foto' : 'Foto hochladen'}</button>${trip.cover_url ? '<button type="button" class="btn ghost s-photo-del" style="min-height:44px;font-size:15px">Foto entfernen</button>' : ''}</div>
+  </div>`;
+}
+function bindCoverField(trip, save) {
+  const wrap = $('.cover-field');
+  const redraw = () => { wrap.outerHTML = coverField(trip); bindCoverField(trip, save); state.cache = {}; };
+  wrap.querySelectorAll('.color-dot').forEach((b) => { b.onclick = async () => { if (await save({ color: b.dataset.c, cover_url: null })) redraw(); }; });
+  $('.s-photo', wrap).onclick = async () => {
+    const file = await pickImage();
+    if (!file) return;
+    toast('Wird hochgeladen …');
+    try {
+      const url = await uploadImage(`trips/${trip.id}/cover.jpg`, file, 1400);
+      if (await save({ cover_url: url })) { redraw(); toast('Titelbild gespeichert'); }
+    } catch (err) { toast(errorText(err)); }
+  };
+  const del = $('.s-photo-del', wrap);
+  if (del) del.onclick = async () => {
+    await sb.storage.from('media').remove([`trips/${trip.id}/cover.jpg`]);
+    if (await save({ cover_url: null })) redraw();
+  };
+}
 function ownerSection(trip) {
   return `<section style="display:flex;flex-direction:column;gap:16px">
     <div class="field"><label for="s-name">Name</label><input class="input s-name" id="s-name" maxlength="60" value="${esc(trip.name)}"></div>
+    ${coverField(trip)}
     <div class="field"><span class="label">Dauer</span>
       <div class="stepper"><span class="s-days">${trip.days} ${trip.days === 1 ? 'Tag' : 'Tage'}</span>
         <div class="row" style="gap:6px"><button type="button" class="s-less" aria-label="Einen Tag weniger">${icon.minus}</button><button type="button" class="s-more" aria-label="Einen Tag mehr">${icon.plusDark}</button></div></div></div>
@@ -1392,6 +1481,7 @@ function bindOwnerSection(trip) {
     Object.assign(trip, patch);
     return true;
   };
+  bindCoverField(trip, save);
   const nameInp = $('.s-name');
   nameInp.onchange = async () => { const v = nameInp.value.trim(); if (!v) return; if (await save({ name: v })) toast('Gespeichert'); };
   const daysEl = $('.s-days');
@@ -1490,7 +1580,7 @@ function renderProfile() {
   render(`
     <div class="content">
       <div class="row" style="gap:14px">
-        <span class="avatar me" style="width:64px;height:64px;font-size:22px">${esc(initials(p.display_name))}</span>
+        <button type="button" class="avatar-edit" aria-label="Profilbild ändern">${avatarHtml(p.id, p.display_name, p.avatar_url, { me: true, size: 64, du: false })}<span class="cam">${icon.camera}</span></button>
         <div style="display:flex;flex-direction:column;gap:2px;min-width:0">
           <h1 style="font-size:28px">${esc(p.display_name || 'Dein Profil')}</h1>
           <span class="muted" style="font-size:14px;overflow:hidden;text-overflow:ellipsis">${esc(state.user.email || '')}</span>
@@ -1519,6 +1609,34 @@ function renderProfile() {
     toast('Gespeichert');
     renderProfile();
   };
+  $('.avatar-edit').onclick = () => openSheet(`
+    <h2>Profilbild</h2>
+    <button class="btn primary block av-pick">Foto auswählen</button>
+    ${p.avatar_url ? '<button class="btn secondary block av-del">Foto entfernen</button>' : ''}
+    <button class="btn ghost cancel">Abbrechen</button>`, (wrap) => {
+    $('.cancel', wrap).onclick = closeSheet;
+    $('.av-pick', wrap).onclick = async () => {
+      const file = await pickImage();
+      if (!file) return;
+      closeSheet();
+      toast('Wird hochgeladen …');
+      try {
+        const avatar_url = await uploadImage(`avatars/${state.user.id}/avatar.jpg`, file, 400);
+        const { error } = await sb.from('profiles').update({ avatar_url }).eq('id', state.user.id);
+        if (error) throw error;
+        state.profile = { ...state.profile, avatar_url };
+        toast('Profilbild gespeichert');
+        renderProfile();
+      } catch (err) { toast(errorText(err)); }
+    };
+    const del = $('.av-del', wrap);
+    if (del) del.onclick = async () => {
+      await sb.storage.from('media').remove([`avatars/${state.user.id}/avatar.jpg`]);
+      await sb.from('profiles').update({ avatar_url: null }).eq('id', state.user.id);
+      state.profile = { ...state.profile, avatar_url: null };
+      closeSheet(); renderProfile();
+    };
+  });
   $('.pw').onclick = () => openSheet(`
     <h2>Passwort ändern</h2>
     <div class="field"><label for="pw-new">Neues Passwort</label><input class="input" id="pw-new" type="password" minlength="6" autocomplete="new-password"></div>
@@ -1534,7 +1652,7 @@ function renderProfile() {
       toast('Passwort geändert');
     };
   });
-  $('.logout').onclick = async () => { await sb.auth.signOut(); state.user = null; state.profile = null; location.hash = '#/'; renderAuth('login'); };
+  $('.logout').onclick = async () => { await sb.auth.signOut(); state.user = null; state.profile = null; state.cache = {}; location.hash = '#/'; renderAuth('login'); };
   $('.delete').onclick = () => openSheet(`
     <h2>Konto wirklich löschen?</h2>
     <p class="muted">Du verlässt alle Reisen und deine Einträge werden gelöscht. Das lässt sich nicht rückgängig machen.</p>
@@ -1546,7 +1664,7 @@ function renderProfile() {
       closeSheet();
       if (error) return toast(errorText(error));
       await sb.auth.signOut();
-      state.user = null;
+      state.user = null; state.cache = {};
       location.hash = '#/';
       renderAuth('register');
     };
