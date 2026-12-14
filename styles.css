@@ -453,8 +453,9 @@ p { margin: 0; line-height: 1.45; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 20px;
-  min-height: 36px;
+  height: 44px;
+  margin-top: 4px;
+  padding: 0 20px;
 }
 .deadline .text { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--warn); }
 .deadline .text.ok { color: var(--ok); }
@@ -471,7 +472,7 @@ p { margin: 0; line-height: 1.45; }
   align-items: center;
   gap: 4px;
 }
-.deck { position: relative; flex: 1; margin: 0 20px; min-height: 420px; }
+.deck { position: relative; flex: 1; margin: 4px 20px 0; min-height: 420px; }
 .swipe-card {
   position: absolute;
   inset: 0;
@@ -584,10 +585,10 @@ p { margin: 0; line-height: 1.45; }
 .view-toggle { display: grid; grid-template-columns: 1fr 1fr; margin: 0 20px; border-bottom: 1px solid var(--line); }
 .view-toggle button { min-height: 44px; border: none; background: none; font-size: 15px; font-weight: 600; color: var(--muted); }
 .view-toggle button.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
-.legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; color: var(--muted); padding: 14px 20px 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; color: var(--muted); padding: 16px 20px 0; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
-.months { padding: 8px 20px 0; }
+.months { padding: 6px 20px 0; }
 .month { display: flex; flex-direction: column; gap: 8px; padding: 10px 0 14px; }
 .month h3 { margin: 0; font-family: var(--display); font-size: 20px; font-weight: 700; }
 .wd, .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
@@ -706,3 +707,60 @@ body.busy::before { content: ''; position: fixed; top: 0; left: 0; height: 3px; 
 .sk { display: block; width: 100%; border-radius: 18px; background: linear-gradient(90deg, var(--surface-2) 0%, #EFE5DA 50%, var(--surface-2) 100%); background-size: 200% 100%; animation: sk 1.2s ease-in-out infinite; }
 @keyframes sk { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
 @media (prefers-reduced-motion: reduce) { body.busy::before, .sk { animation: none; } }
+
+/* Abschnitts-Überschriften immer gleich hoch */
+section > .section-title, section > .between { min-height: 32px; display: flex; align-items: center; margin: 0; }
+section > .between > .text-link { margin: -6px 0; }
+
+/* ---------- Desktop ---------- */
+.side-mark { display: none; }
+@media (min-width: 900px) {
+  :root { --side: 232px; }
+  .app { max-width: none; margin: 0 0 0 var(--side); }
+  .screen { width: 100%; max-width: 680px; margin: 0 auto; }
+  .screen:has(.home-grid), .screen:has(.trips-page) { max-width: 920px; }
+  .screen:has(.trip-head) { max-width: 780px; }
+  .home-grid .wordmark { display: none; }
+  .topbar { padding-top: 32px; }
+  .has-tabbar .content { padding-bottom: 48px; }
+  .content { padding-top: 40px; }
+
+  /* Navigation links */
+  .tabbar {
+    left: 0; top: 0; bottom: 0; transform: none;
+    width: var(--side); max-width: none; height: auto;
+    padding: 32px 16px; border-top: none; border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .tabbar .side-mark { display: block; font-size: 22px; padding: 0 12px 24px; }
+  .tabbar a { flex-direction: row; justify-content: flex-start; gap: 12px; padding: 10px 12px; border-radius: 12px; font-size: 15px; min-height: 44px; }
+  .tabbar a.active { background: var(--accent-soft); }
+  .tabbar a:hover:not(.active) { background: var(--surface-2); }
+
+  /* Home: zwei Spalten */
+  .home-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; align-content: start; }
+  .home-grid > * { grid-column: 1 / -1; }
+  .home-grid > .sec-todo, .home-grid > .sec-news { grid-column: auto; }
+  .trip-tiles { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+
+  /* Reisen: Karten im Raster */
+  .trips-page { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-content: start; }
+  .trips-page > .between, .trips-page > .dashed { grid-column: 1 / -1; }
+
+  /* Reise */
+  .trip-head { padding-top: 32px; }
+  .deck { margin: 20px auto 0; width: 100%; max-width: 400px; min-height: 520px; flex: none; height: 560px; }
+  .months { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px; align-items: start; }
+
+  /* Leisten und Meldungen mittig über dem Inhalt */
+  .bottom-bar { left: calc(var(--side) + (100vw - var(--side)) / 2); bottom: 24px; max-width: 560px; border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 12px 32px rgba(31, 26, 23, 0.12); }
+  .toast { left: calc(var(--side) + (100vw - var(--side)) / 2); bottom: 32px; }
+
+  /* Fenster statt Bottom-Sheet */
+  .sheet-backdrop { align-items: center; }
+  .sheet { max-width: 460px; border-radius: 24px; padding: 24px; max-height: calc(100dvh - 64px); overflow: auto; }
+  .sheet .grabber { display: none; }
+
+  a, button { cursor: pointer; }
+  .list-row:hover, .trip-card:hover, .trip-tile:hover { filter: brightness(0.985); }
+}

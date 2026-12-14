@@ -87,7 +87,7 @@ function tabbar(active) {
     ['reisen', '#/reisen', 'Reisen', '<rect x="3" y="7" width="18" height="13" rx="3"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/>'],
     ['profil', '#/profil', 'Profil', '<circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>']
   ];
-  return `<nav class="tabbar" aria-label="Hauptmenü">${items.map(([k, href, label, svg]) =>
+  return `<nav class="tabbar" aria-label="Hauptmenü"><span class="wordmark side-mark">pinkytrip</span>${items.map(([k, href, label, svg]) =>
     `<a href="${href}" class="${k === active ? 'active' : ''}"${k === active ? ' aria-current="page"' : ''}>
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg}</svg>${label}</a>`).join('')}</nav>`;
 }
@@ -389,7 +389,7 @@ function drawHome(trips, feed, keepScroll = false) {
       <span class="chip ${d <= 3 ? 'warn' : ''}" style="font-size:12px;padding:4px 9px">${d === 0 ? 'heute' : d === 1 ? 'noch 1 Tag' : 'noch ' + d + ' Tage'}</span></a>`;
   };
   render(`
-    <div class="content">
+    <div class="content home-grid">
       <div class="between">
         <div style="display:flex;flex-direction:column;gap:2px">
           <span class="wordmark" style="font-size:16px">pinkytrip</span>
@@ -399,12 +399,12 @@ function drawHome(trips, feed, keepScroll = false) {
       </div>
       ${isIOS() && !isStandalone() && !load('hideInstall') ? `<div class="install-card"><span class="icon-tile"><img src="icons/icon-192.png" alt="" width="36" height="36" style="border-radius:10px"></span><span class="grow" style="display:flex;flex-direction:column;gap:2px;flex:1"><span style="font-size:15px;font-weight:600">Pinkytrip als App</span><span class="small muted">Für Mitteilungen auf den Home-Bildschirm legen</span></span><button class="text-link inst-how" style="font-size:14px">So geht's</button><button class="x-btn inst-x" aria-label="Ausblenden">×</button></div>` : ''}
       ${trips.length ? `
-      <section style="display:flex;flex-direction:column;gap:8px">
+      <section class="sec-todo" style="display:flex;flex-direction:column;gap:8px">
         <h2 class="section-title">Für dich zu tun</h2>
         ${feed.todos.length ? `<div class="card list">${feed.todos.slice(0, 4).map(todoRow).join('')}</div>`
           : `<div class="row" style="padding:14px;border-radius:20px;background:var(--ok-soft);color:var(--ok)"><span class="icon-tile ok" style="background:var(--surface)">${icon.check.replace('width="30" height="30"', 'width="18" height="18"').replace('#D6245E', 'currentColor')}</span><span style="display:flex;flex-direction:column;gap:1px"><span style="font-size:15px;font-weight:600">Alles erledigt</span><span class="small">Wir melden uns, wenn es weitergeht.</span></span></div>`}
       </section>
-      <section style="display:flex;flex-direction:column;gap:8px">
+      <section class="sec-news" style="display:flex;flex-direction:column;gap:8px">
         <div class="between"><h2 class="section-title">Neuigkeiten</h2><a class="text-link" href="#/neuigkeiten" style="font-size:14px">Alle</a></div>
         ${feed.news.length ? `<div class="card list">${feed.news.slice(0, 3).map(newsRow).join('')}</div>` : '<div class="dashed" style="padding:14px;text-align:center"><span class="muted">Keine Neuigkeiten</span></div>'}
       </section>` : ''}
@@ -441,7 +441,7 @@ async function renderTrips() {
 
 function drawTrips(trips, keepScroll = false) {
   render(`
-    <div class="content">
+    <div class="content trips-page">
       <div class="between"><h1>Reisen</h1><a class="icon-btn" href="#/neu" aria-label="Neue Reise">${icon.plus}</a></div>
       ${trips.map((t) => `
         <a class="trip-card" href="${tripHref(t)}">
@@ -971,6 +971,11 @@ async function renderZiele(id) {
       <button class="round-btn yes yes-btn" aria-label="Dabei">${icon.heart}</button>`;
     $('.no-btn').onclick = () => decide(false);
     $('.yes-btn').onclick = () => decide(true);
+    document.onkeydown = (e) => {
+      if (!$('.yes-btn') || document.querySelector('.sheet-backdrop') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+      if (e.key === 'ArrowRight') { e.preventDefault(); decide(true); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); decide(false); }
+    };
     $('.info-btn').onclick = () => infoSheet(st.deck[0]);
     attachDrag(deck.querySelector('.swipe-card:not(.behind)'));
   };
@@ -1481,7 +1486,7 @@ async function renderErgebnis(id, tab = 'ziel') {
         <button class="t-ziel ${isZiel ? 'on' : ''}" aria-pressed="${isZiel}">Ziel</button>
         <button class="t-zeit ${!isZiel ? 'on' : ''}" aria-pressed="${!isZiel}">Zeitraum</button>
       </div>
-      <div class="erg-list" style="padding:12px 20px 24px;display:flex;flex-direction:column;gap:10px">${body}${st.showVote && trip.fixed_destination_id && trip.fixed_start ? '<button class="btn ghost back-fixed" style="font-size:15px;color:var(--muted)">Zurück zur Übersicht</button>' : ''}</div>
+      <div class="erg-list" style="padding:16px 20px 24px;display:flex;flex-direction:column;gap:10px">${body}${st.showVote && trip.fixed_destination_id && trip.fixed_start ? '<button class="btn ghost back-fixed" style="font-size:15px;color:var(--muted)">Zurück zur Übersicht</button>' : ''}</div>
       ${footer ? `<div class="bottom-bar">${footer}</div>` : ''}`;
     const fb = $('.erg-body .bottom-bar');
     $('.erg-body .erg-list').style.paddingBottom = `calc(${(fb ? fb.offsetHeight : 0) + 96}px + var(--safe-bottom))`;
