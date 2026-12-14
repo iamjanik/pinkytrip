@@ -8,6 +8,7 @@ const SUPABASE_KEY = 'sb_publishable_oLUHJobQ4WY8tCAnRGrnHA_PzxmWc2-';
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const app = document.getElementById('app');
+const DEMO_EMAIL = 'pinkytrip.demo@gmail.com';
 const state = { user: null, profile: null, cache: {} };
 
 // ---------------------------------------------------------------------
@@ -1594,6 +1595,7 @@ function renderProfile() {
       </form>
       <div class="card list">
         <button class="list-row pw"><span class="grow"><span class="title" style="font-weight:500">Passwort ändern</span></span>${icon.chevron}</button>
+        ${(state.user.email || '').toLowerCase() === DEMO_EMAIL ? `<button class="list-row demo-reset"><span class="grow"><span class="title" style="font-weight:500">Demo zurücksetzen</span></span></button>` : ''}
         <button class="list-row logout"><span class="grow"><span class="title" style="font-weight:500">Abmelden</span></span></button>
       </div>
       <button class="btn danger-text delete">Konto löschen</button>
@@ -1635,6 +1637,24 @@ function renderProfile() {
       await sb.from('profiles').update({ avatar_url: null }).eq('id', state.user.id);
       state.profile = { ...state.profile, avatar_url: null };
       closeSheet(); renderProfile();
+    };
+  });
+  const dr = $('.demo-reset');
+  if (dr) dr.onclick = () => openSheet(`
+    <h2>Demo zurücksetzen?</h2>
+    <p class="muted">Alle Änderungen im Demo-Konto werden gelöscht und die Beispielreisen neu angelegt.</p>
+    <button class="btn primary block confirm">Zurücksetzen</button>
+    <button class="btn ghost cancel">Abbrechen</button>`, (wrap) => {
+    $('.cancel', wrap).onclick = closeSheet;
+    $('.confirm', wrap).onclick = async (e) => {
+      e.target.disabled = true;
+      const { error } = await sb.rpc('reset_demo');
+      closeSheet();
+      if (error) return toast(errorText(error));
+      state.cache = {};
+      await loadProfile();
+      toast('Demo zurückgesetzt');
+      location.hash = '#/';
     };
   });
   $('.pw').onclick = () => openSheet(`
