@@ -269,9 +269,10 @@ async function renderHome() {
       </section>` : ''}
       <section style="display:flex;flex-direction:column;gap:8px">
         <div class="between"><h2 class="section-title">Deine Reisen</h2>${trips.length ? '<a class="text-link" href="#/reisen" style="font-size:14px">Alle</a>' : ''}</div>
-        ${trips.length ? `<div class="card list">${trips.slice(0, 3).map((t) => `
-          <a class="list-row" href="#/reise/${t.id}">
-            <span class="grow"><span class="title">${esc(t.name)}</span><span class="sub">${t.days} Tage · ${t.members} ${t.members === 1 ? 'Person' : 'Personen'}</span></span>${icon.chevron}
+        ${trips.length ? `<div class="trip-tiles">${trips.slice(0, 4).map((t) => `
+          <a class="trip-tile" href="#/reise/${t.id}">
+            <span class="swatch" style="background:${TILE_COLORS[hashNum(t.id) % TILE_COLORS.length]}"></span>
+            <span class="body"><span class="title">${esc(t.name)}</span><span class="sub">${t.days} Tage · ${t.members} ${t.members === 1 ? 'Person' : 'Personen'}</span></span>
           </a>`).join('')}</div>`
         : `<div class="dashed" style="display:flex;flex-direction:column;gap:12px;align-items:flex-start">
              <p class="muted">Noch keine Reise. Leg eine an oder tritt einer mit Code bei.</p>
@@ -539,6 +540,7 @@ const ART = {
   Kultur: ['huegel', '#F4D3D8', '#E5484D', '#8FA98A', '#3F5E4A'],
   _: ['huegel', '#F9DCE5', '#FFF1D6', '#E9A3B9', '#B4466E']
 };
+const TILE_COLORS = ['#F6C98B', '#BFD9EA', '#CDEBD8', '#F4D3D8', '#FFD9A8', '#D7E6E3'];
 const hashNum = (s) => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 
 Object.assign(icon, {
