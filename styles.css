@@ -212,9 +212,10 @@ p { margin: 0; line-height: 1.45; }
   border: none;
   background: none;
   padding: 0;
-  color: #B01C4C;
+  color: var(--accent);
   font-size: 15px;
   font-weight: 600;
+  font-family: inherit;
   text-decoration: none;
 }
 
@@ -398,7 +399,10 @@ p { margin: 0; line-height: 1.45; }
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: none;
 }
+.circle-icon.sm { width: 36px; height: 36px; }
+.circle-icon.sm svg { width: 18px; height: 18px; }
 
 .sr-only {
   position: absolute;
@@ -449,7 +453,7 @@ p { margin: 0; line-height: 1.45; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 20px 12px;
+  padding: 12px 20px;
   min-height: 36px;
 }
 .deadline .text { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--warn); }
@@ -580,10 +584,10 @@ p { margin: 0; line-height: 1.45; }
 .view-toggle { display: grid; grid-template-columns: 1fr 1fr; margin: 0 20px; border-bottom: 1px solid var(--line); }
 .view-toggle button { min-height: 44px; border: none; background: none; font-size: 15px; font-weight: 600; color: var(--muted); }
 .view-toggle button.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
-.legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; color: var(--muted); padding: 10px 20px 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; color: var(--muted); padding: 14px 20px 0; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
-.months { padding: 4px 20px 0; }
+.months { padding: 8px 20px 0; }
 .month { display: flex; flex-direction: column; gap: 8px; padding: 10px 0 14px; }
 .month h3 { margin: 0; font-family: var(--display); font-size: 20px; font-weight: 700; }
 .wd, .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }

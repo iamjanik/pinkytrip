@@ -300,7 +300,7 @@ async function renderTrips() {
           ${tripStatusChip(t) ? `<div class="row">${tripStatusChip(t)}</div>` : ''}
         </a>`).join('')}
       <div class="dashed row" style="align-items:flex-start;gap:14px">
-        <span class="circle-icon" style="width:44px;height:44px">${icon.arrow}</span>
+        <span class="circle-icon sm">${icon.arrow}</span>
         <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">
           <p class="muted" style="font-size:14px">Eingeladen worden? Öffne einfach den Link aus dem Chat oder gib den Code ein.</p>
           <button class="text-link join-code">Code eingeben</button>
@@ -1075,10 +1075,12 @@ async function renderKalender(id) {
         <button class="v-shared ${st.view === 'shared' ? 'on' : ''}" aria-pressed="${st.view === 'shared'}">Gemeinsam</button>
       </div>
       ${st.view === 'shared' ? `<div class="legend"><span><i style="background:var(--accent)"></i>Alle können</span><span><i style="background:#FBE4EB"></i>Noch offen</span><span><i style="background:#E2D8CD"></i>Passt nicht</span></div>` : ''}
-      <div class="months" style="padding-bottom:${hasBar ? 140 : 24}px">${months.map((mo) => `
+      <div class="months">${months.map((mo) => `
         <section class="month"><h3>${mo.title}</h3>${WD_HEAD}
           <div class="days">${'<span></span>'.repeat(mo.blanks)}${mo.days.map(dayHtml).join('')}</div></section>`).join('')}</div>
       ${bar}`;
+    const barEl = $('.cal-body .bottom-bar');
+    $('.cal-body .months').style.paddingBottom = `calc(${(barEl ? barEl.offsetHeight : 0) + 96}px + var(--safe-bottom))`;
     bind();
   };
 
@@ -1501,6 +1503,7 @@ function renderProfile() {
         <button class="btn primary block" type="submit">Speichern</button>
       </form>
       <div class="card list">
+        <button class="list-row pw"><span class="grow"><span class="title" style="font-weight:500">Passwort ändern</span></span>${icon.chevron}</button>
         <button class="list-row logout"><span class="grow"><span class="title" style="font-weight:500">Abmelden</span></span></button>
       </div>
       <button class="btn danger-text delete">Konto löschen</button>
@@ -1516,6 +1519,21 @@ function renderProfile() {
     toast('Gespeichert');
     renderProfile();
   };
+  $('.pw').onclick = () => openSheet(`
+    <h2>Passwort ändern</h2>
+    <div class="field"><label for="pw-new">Neues Passwort</label><input class="input" id="pw-new" type="password" minlength="6" autocomplete="new-password"></div>
+    <button class="btn primary block save">Speichern</button>
+    <button class="btn ghost cancel">Abbrechen</button>`, (wrap) => {
+    $('.cancel', wrap).onclick = closeSheet;
+    $('.save', wrap).onclick = async () => {
+      const password = $('#pw-new', wrap).value;
+      if (password.length < 6) return toast('Mindestens 6 Zeichen.');
+      const { error } = await sb.auth.updateUser({ password });
+      if (error) return toast(errorText(error));
+      closeSheet();
+      toast('Passwort geändert');
+    };
+  });
   $('.logout').onclick = async () => { await sb.auth.signOut(); state.user = null; state.profile = null; location.hash = '#/'; renderAuth('login'); };
   $('.delete').onclick = () => openSheet(`
     <h2>Konto wirklich löschen?</h2>
