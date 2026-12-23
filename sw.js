@@ -1,5 +1,5 @@
 // Hält die App-Dateien auf dem Gerät, damit sie auch ohne Netz startet. Daten von Supabase gehen immer direkt ins Netz.
-const NAME = "pinkytrip-f4ad6dd2b5", FILES = ["./","./app-a702edb5a6.js","./app-c350d76523.css","./apple-touch-icon.png","./icon-192.png","./icon-512.png","./icon-maskable-512.png","./manifest.webmanifest"];
+const NAME = "pinkytrip-11aa240fcc", FILES = ["./","./app-1d1071f326.css","./app-d7d8a4edce.js","./apple-touch-icon.png","./icon-192.png","./icon-512.png","./icon-maskable-512.png","./manifest.webmanifest"];
 self.addEventListener("install", e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => /^pinkytrip-[0-9a-f]+$/.test(n) && n !== NAME).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", e => {
