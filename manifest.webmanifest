@@ -9,6 +9,7 @@
   ],
   "shortcuts": [
     { "name": "Wo bin ich dran?", "url": "./#start", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
-    { "name": "Urlaubsplaner", "url": "./#urlaub", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
+    { "name": "Urlaubsplaner", "url": "./#urlaub", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+    { "name": "Rückblick", "url": "./#rueckblick", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
   ]
 }
