@@ -1,5 +1,5 @@
 // Hält die App-Dateien auf dem Gerät, damit sie auch ohne Netz startet. Daten von Supabase gehen immer direkt ins Netz.
-const NAME = "pinkytrip-7e12ac129e", FILES = ["./","./app-5476b782e8.js","./app-9a4204f2d0.css","./app-karte-FEOTIC4G.js","./app-karte-FH566UJD.js","./app-karte-S3TCSPXC.js","./app-karte-Z4MECQCD.js","./apple-touch-icon.png","./datenschutz.html","./icon-192.png","./icon-512.png","./icon-maskable-512.png","./impressum.html","./manifest.webmanifest","./nutzungsregeln.html","./quellen.html"];
+const NAME = "pinkytrip-7c861d42aa", FILES = ["./","./app-4ea0988275.css","./app-7edd1da7ef.js","./app-karte-FEOTIC4G.js","./app-karte-FH566UJD.js","./app-karte-S3TCSPXC.js","./app-karte-Z4MECQCD.js","./apple-touch-icon.png","./datenschutz.html","./icon-192.png","./icon-512.png","./icon-maskable-512.png","./impressum.html","./manifest.webmanifest","./nutzungsregeln.html","./quellen.html"];
 self.addEventListener("install", e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => /^pinkytrip-[0-9a-f]+$/.test(n) && n !== NAME).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", e => {
